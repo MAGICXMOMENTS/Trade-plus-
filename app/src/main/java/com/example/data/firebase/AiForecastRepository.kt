@@ -15,15 +15,18 @@ import com.example.quant.EnsemblePredictionAggregator
 import com.example.quant.PredictionEngine
 import com.example.quant.StrongPredictionResult
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.appcheck.FirebaseAppCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.Locale
@@ -165,7 +168,7 @@ class AiForecastRepository {
             appendLine("Keep projectedTargetLow < projectedTargetBase < projectedTargetHigh in $currCode with disciplined capital protection.")
         }
 
-        val outcomes = withTimeout(60_000L) {
+        suspend fun runAllPredictors(): List<Result<AiPredictorOutput>> = withTimeout(60_000L) {
             coroutineScope {
                 val dTech = async {
                     runAgentPrediction(
@@ -215,11 +218,22 @@ class AiForecastRepository {
             }
         }
 
-        val successes = outcomes.mapNotNull { it.getOrNull() }
+        var outcomes = runAllPredictors()
+        var successes = outcomes.mapNotNull { it.getOrNull() }
         if (successes.isEmpty()) {
             val firstErr = outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }
-                ?: IllegalStateException("All AI predictors returned empty responses.")
-            throw firstErr
+            if (firstErr != null && isAppCheckError(firstErr) && tryRecoverWithRecaptchaFallback()) {
+                val retryOutcomes = runAllPredictors()
+                val retrySuccesses = retryOutcomes.mapNotNull { it.getOrNull() }
+                if (retrySuccesses.isNotEmpty()) {
+                    successes = retrySuccesses
+                } else {
+                    restoreDebugAppCheckProvider()
+                    throw firstErr
+                }
+            } else {
+                throw firstErr ?: IllegalStateException("All AI predictors returned empty responses.")
+            }
         }
 
         val anchorQuant = quantPrediction ?: PredictionEngine.predict(
@@ -410,7 +424,8 @@ class AiForecastRepository {
         }
 
         val accumulated = StringBuilder()
-        try {
+        suspend fun executeStream() {
+            accumulated.setLength(0)
             withTimeout(60_000L) {
                 streamingModel.generateContentStream(prompt).collect { chunk ->
                     val piece = chunk.text.orEmpty()
@@ -423,12 +438,56 @@ class AiForecastRepository {
             if (accumulated.isBlank()) {
                 throw IllegalStateException("AI risk audit returned an empty stream.")
             }
+        }
+
+        try {
+            executeStream()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (accumulated.isBlank() && isAppCheckError(e) && tryRecoverWithRecaptchaFallback()) {
+                try {
+                    executeStream()
+                    return@flow
+                } catch (retryErr: CancellationException) {
+                    throw retryErr
+                } catch (retryErr: Exception) {
+                    restoreDebugAppCheckProvider()
+                    Log.e(TAG, "Portfolio risk audit failed after reCAPTCHA fallback", retryErr)
+                    throw e
+                }
+            }
             Log.e(TAG, "Portfolio risk audit failed", e)
             throw e
         }
+    }
+
+    private suspend fun tryRecoverWithRecaptchaFallback(): Boolean {
+        val appContext = try {
+            FirebaseApp.getInstance().applicationContext
+        } catch (_: Throwable) {
+            return false
+        }
+        if (!tryActivateRecaptchaFallback(appContext)) return false
+        return try {
+            FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "reCAPTCHA App Check fallback token refresh failed: ${t.message}")
+            restoreDebugAppCheckProvider()
+            false
+        }
+    }
+
+    private fun isAppCheckError(error: Throwable): Boolean {
+        val chain = generateSequence(error) { it.cause }
+            .mapNotNull { it.message }
+            .joinToString(" | ")
+        return chain.contains("App Check", ignoreCase = true) ||
+            chain.contains("attestation", ignoreCase = true) ||
+            chain.contains("403", ignoreCase = true)
     }
 
     private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)

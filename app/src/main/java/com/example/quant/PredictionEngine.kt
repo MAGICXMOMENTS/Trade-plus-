@@ -143,7 +143,7 @@ object PredictionEngine {
 
         val whenToBuy = when {
             escalated ->
-                "HOLD / HUMAN REVIEW — Anomaly or drift detected (${instReport?.driftAndEscalation?.escalationReasons?.firstOrNull() ?: "elevated uncertainty"}). Wait for volatility normalization."
+                "HOLD / HUMAN REVIEW — Anomaly or drift detected (${instReport.driftAndEscalation.escalationReasons.firstOrNull() ?: "elevated uncertainty"}). Wait for volatility normalization."
             metaBlocked && isUp ->
                 "META-FILTER CAUTION — Wait for order-flow confirmation above $currencySymbol${fmt(tech.entryZoneLow)} before entering."
             direction == PredictionDirection.STRONG_UP && tech.rsi14 < 70.0 ->

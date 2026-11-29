@@ -11,7 +11,9 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.data.firebase.isPlaceholderFirebaseValue
+import com.example.data.firebase.readStringResourceSafely
 import com.example.data.firebase.safeFirebaseAuth
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -61,16 +63,9 @@ private fun getApkSigningSha1(context: Context): String? {
 }
 
 private fun readWebClientIdSafely(context: Context): String? {
-    return try {
-        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
-        if (resId == 0) {
-            null
-        } else {
-            context.getString(resId).trim().takeIf { !isPlaceholderFirebaseValue(it) }
-        }
-    } catch (_: Throwable) {
-        null
-    }
+    return readStringResourceSafely(context, "default_web_client_id")
+        ?.trim()
+        ?.takeIf { !isPlaceholderFirebaseValue(it) }
 }
 
 fun attemptAutoSignIn(
@@ -121,6 +116,8 @@ fun attemptAutoSignIn(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: NoCredentialException) {
+            onUnauthenticated()
         } catch (_: Throwable) {
             onUnauthenticated()
         }
@@ -189,6 +186,11 @@ fun onGoogleSignInClicked(
                 sha1?.let { "APK SHA-1: $it" }
             ).joinToString(" • ").ifBlank { null }
             onAuthCancelled(detail, sha1)
+        } catch (e: NoCredentialException) {
+            Log.w(AUTH_TAG, "No Google credential available: ${e.message}", e)
+            val sha1 = getApkSigningSha1(context)
+            val baseMsg = "No Google account credential is available on this device. Add or sign into a Google account in Android Settings and ensure this app's SHA-1 is registered in Firebase."
+            onAuthError(if (sha1 != null) "$baseMsg (APK SHA-1: $sha1)" else baseMsg)
         } catch (t: Throwable) {
             Log.e(AUTH_TAG, "Google Sign-In failed", t)
             val sha1 = getApkSigningSha1(context)

@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import com.example.MainActivity
 import com.example.R
 import com.example.data.model.AlertSeverity
@@ -68,10 +69,9 @@ object RiskAlertNotifier {
     }
 
     fun setBackgroundMonitoringEnabled(context: Context, enabled: Boolean) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_BG_ENABLED, enabled)
-            .apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putBoolean(KEY_BG_ENABLED, enabled)
+        }
     }
 
     fun getMonitorStatus(context: Context): MonitorStatusSnapshot {
@@ -98,11 +98,10 @@ object RiskAlertNotifier {
     }
 
     fun recordCheckStatus(context: Context, summary: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis())
-            .putString(KEY_LAST_SUMMARY, summary)
-            .apply()
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+            putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis())
+            putString(KEY_LAST_SUMMARY, summary)
+        }
     }
 
     /**
@@ -121,23 +120,19 @@ object RiskAlertNotifier {
         val activeIds = alerts.map { it.id }.toSet()
 
         // Clear cooldowns for alerts whose condition has resolved so re-triggers notify immediately
-        val editor = prefs.edit()
-        for (key in prefs.all.keys) {
-            if (key.startsWith(KEY_PREFIX_NOTIFIED)) {
-                val id = key.removePrefix(KEY_PREFIX_NOTIFIED)
-                if (id !in activeIds) {
-                    editor.remove(key)
-                }
-            }
+        val staleKeys = prefs.all.keys.filter { key ->
+            key.startsWith(KEY_PREFIX_NOTIFIED) && key.removePrefix(KEY_PREFIX_NOTIFIED) !in activeIds
         }
 
         if (alerts.isEmpty() || !hasNotificationPermission(context)) {
-            editor.apply()
+            if (staleKeys.isNotEmpty()) {
+                prefs.edit { staleKeys.forEach { remove(it) } }
+            }
             return 0
         }
 
         val nm = NotificationManagerCompat.from(context)
-        var sentCount = 0
+        val sentKeys = mutableListOf<String>()
 
         for (alert in alerts) {
             val prefKey = "$KEY_PREFIX_NOTIFIED${alert.id}"
@@ -181,14 +176,18 @@ object RiskAlertNotifier {
 
             try {
                 nm.notify(notificationId, notification)
-                editor.putLong(prefKey, now)
-                sentCount++
+                sentKeys.add(prefKey)
             } catch (_: SecurityException) {
                 // Permission revoked mid-flight; ignore safely
             }
         }
 
-        editor.apply()
-        return sentCount
+        if (staleKeys.isNotEmpty() || sentKeys.isNotEmpty()) {
+            prefs.edit {
+                staleKeys.forEach { remove(it) }
+                sentKeys.forEach { putLong(it, now) }
+            }
+        }
+        return sentKeys.size
     }
 }

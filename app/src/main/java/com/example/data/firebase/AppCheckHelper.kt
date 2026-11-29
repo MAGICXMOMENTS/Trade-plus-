@@ -1,9 +1,12 @@
 package com.example.data.firebase
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import androidx.core.content.edit
 import com.example.BuildConfig
+import com.example.R
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
@@ -14,8 +17,10 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
-private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+private var hasLaunchDebugToken: Boolean = false
+
+@SuppressLint("ApplySharedPref")
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (!ensureFirebaseAppInitialized(context)) {
@@ -25,22 +30,23 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
         if (BuildConfig.DEBUG) {
             val debugToken = try {
-                intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+                intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.trim()
             } catch (_: Throwable) {
                 null
             }
 
             if (!debugToken.isNullOrEmpty()) {
+                hasLaunchDebugToken = true
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
                 )
-                // CRITICAL: MUST use commit() instead of apply() so the secret is written
+                // CRITICAL: MUST use commit = true instead of apply() so the secret is written
                 // synchronously before DebugAppCheckProviderFactory reads it.
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, debugToken)
-                    .commit()
+                prefs.edit(commit = true) {
+                    putString(DEBUG_SECRET_KEY, debugToken)
+                }
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
                 Log.w(TAG, "No debug token found in Intent extra.")
@@ -51,27 +57,50 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
-            val resId = context.resources.getIdentifier(
-                RECAPTCHA_SITE_KEY_RES,
-                "string",
-                context.packageName
-            )
-            if (resId != 0) {
-                val siteKey = context.getString(resId)
-                if (!isPlaceholderFirebaseValue(siteKey)) {
-                    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                        RecaptchaAppCheckProviderFactory.getInstance(siteKey.trim())
-                    )
-                    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-                } else {
-                    Log.w(TAG, "recaptcha_site_key resource string is blank or placeholder.")
-                }
-            } else {
-                Log.w(TAG, "recaptcha_site_key string resource not found in package.")
-            }
+            installRecaptchaProvider(context)
         }
     } catch (t: Throwable) {
         Log.e(TAG, "Failed to initialize Firebase App Check", t)
+    }
+}
+
+private fun installRecaptchaProvider(context: Context): Boolean {
+    val siteKey = try {
+        context.getString(R.string.recaptcha_site_key)
+    } catch (_: Throwable) {
+        Log.w(TAG, "recaptcha_site_key string resource not found in package.")
+        return false
+    }
+    if (isPlaceholderFirebaseValue(siteKey)) {
+        Log.w(TAG, "recaptcha_site_key resource string is blank or placeholder.")
+        return false
+    }
+    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+        RecaptchaAppCheckProviderFactory.getInstance(siteKey.trim())
+    )
+    Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
+    return true
+}
+
+internal fun tryActivateRecaptchaFallback(context: Context): Boolean {
+    if (!BuildConfig.DEBUG || hasLaunchDebugToken) return false
+    return try {
+        if (!ensureFirebaseAppInitialized(context)) return false
+        installRecaptchaProvider(context)
+    } catch (t: Throwable) {
+        Log.w(TAG, "Recaptcha fallback activation failed: ${t.message}")
+        false
+    }
+}
+
+internal fun restoreDebugAppCheckProvider() {
+    if (!BuildConfig.DEBUG) return
+    try {
+        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+            DebugAppCheckProviderFactory.getInstance()
+        )
+    } catch (_: Throwable) {
+        // Ignore
     }
 }
 

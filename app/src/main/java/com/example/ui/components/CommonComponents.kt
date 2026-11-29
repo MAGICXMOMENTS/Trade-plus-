@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.firebase.getAppCheckDebugToken
+import com.example.data.firebase.readStringResourceSafely
 import com.example.data.model.AlertType
 import com.example.data.model.Position
 import com.example.data.model.RlAction
@@ -252,8 +253,7 @@ fun ErrorCard(
             }
             if (isAppCheckError && debugToken != null) {
                 val projectId = remember(context) {
-                    val resId = context.resources.getIdentifier("project_id", "string", context.packageName)
-                    if (resId != 0) context.getString(resId) else "your Firebase project"
+                    readStringResourceSafely(context, "project_id") ?: "your Firebase project"
                 }
                 Column(
                     modifier = Modifier

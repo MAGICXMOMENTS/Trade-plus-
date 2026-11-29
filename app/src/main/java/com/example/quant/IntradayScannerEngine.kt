@@ -57,7 +57,8 @@ object IntradayScannerEngine {
         val target1: Double
 
         if (bullish) {
-            entryLow = minOf(livePrice, tech.vwap, tech.ema21).coerceAtLeast(livePrice - 0.55 * atr)
+            entryLow = minOf(livePrice, tech.vwap, tech.ema21)
+                .coerceAtLeast((livePrice - 0.55 * atr).coerceAtLeast(0.01))
             entryHigh = livePrice + 0.15 * atr
             val atrSl = (livePrice - 1.6 * atr).coerceAtLeast(0.01)
             stopLoss = if (tech.supertrendBullish && tech.supertrend < livePrice && tech.supertrend > livePrice * 0.90) {
@@ -65,7 +66,7 @@ object IntradayScannerEngine {
             } else atrSl
             target1 = livePrice + 2.6 * atr
         } else {
-            entryLow = livePrice - 0.15 * atr
+            entryLow = (livePrice - 0.15 * atr).coerceAtLeast(0.01)
             entryHigh = maxOf(livePrice, tech.vwap, tech.ema21).coerceAtMost(livePrice + 0.55 * atr)
             val atrSl = livePrice + 1.6 * atr
             stopLoss = if (!tech.supertrendBullish && tech.supertrend > livePrice && tech.supertrend < livePrice * 1.10) {

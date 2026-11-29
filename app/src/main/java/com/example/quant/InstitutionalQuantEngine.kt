@@ -892,7 +892,7 @@ object InstitutionalQuantEngine {
         activeMask: BooleanArray
     ): Double {
         val standardized = samples.map { standardize(it.features, stats) }
-        val preds = DoubleArray(samples.size) { 0.0 }
+        val preds = DoubleArray(samples.size)
         val lr = 0.35
         var currentLogit = 0.0
 

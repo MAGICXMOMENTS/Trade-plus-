@@ -144,6 +144,7 @@ class TradePulseViewModel(
     private var liveScannerDesired = false
     private var forecastJob: Job? = null
     private var auditJob: Job? = null
+    private var marketRefreshJob: Job? = null
 
     init {
         refreshMarketData()
@@ -223,7 +224,8 @@ class TradePulseViewModel(
     }
 
     fun refreshMarketData() {
-        viewModelScope.launch {
+        marketRefreshJob?.cancel()
+        marketRefreshJob = viewModelScope.launch {
             if (_marketQuotesState.value !is UiState.Success) {
                 _marketQuotesState.value = UiState.Loading
             }

@@ -1,5 +1,6 @@
 package com.example.data.firebase
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import com.google.firebase.Firebase
@@ -31,7 +32,9 @@ internal fun isPlaceholderFirebaseValue(value: String?): Boolean {
         lower == "default"
 }
 
-private fun readStringResourceSafely(context: Context, name: String): String? {
+// Lookup by resource name preserves compilation when google-services.json is absent.
+@SuppressLint("DiscouragedApi")
+internal fun readStringResourceSafely(context: Context, name: String): String? {
     return try {
         val resId = context.resources.getIdentifier(name, "string", context.packageName)
         if (resId == 0) null else context.getString(resId)

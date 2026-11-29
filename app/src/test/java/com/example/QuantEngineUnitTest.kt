@@ -396,5 +396,40 @@ class QuantEngineUnitTest {
         assertTrue(sc.grangerBenchmarkLeadScore in 0..99)
         assertTrue(sc.wassersteinShiftScore > 0.0)
     }
+
+    @Test
+    fun flatShortAndZeroVolumeBarsDoNotCrashOrProduceNaN() {
+        val flatBars = (0 until 12).map { i ->
+            OhlcvBar(
+                timestampSec = 1_710_000_000L + i * 300L,
+                open = 100.0,
+                high = 100.0,
+                low = 100.0,
+                close = 100.0,
+                volume = 0L
+            )
+        }
+        val tech = TechnicalIndicatorEngine.analyze("FLAT", flatBars, currencySymbol = "$", isIntraday = true)
+        assertTrue(tech.currentPrice.isFinite() && tech.currentPrice > 0.0)
+        assertTrue(tech.rsi14.isFinite() && tech.atr14.isFinite() && tech.atr14 > 0.0)
+        assertTrue(tech.stopLossLevel.isFinite() && tech.takeProfit1.isFinite())
+
+        val policy = RlTradingAgent.evaluatePolicy("FLAT", flatBars, tech)
+        assertTrue(policy.confidencePct in 1..100)
+
+        val pred = PredictionEngine.predict("FLAT", flatBars, tech, policy, currencySymbol = "$")
+        assertTrue(pred.target7d.isFinite() && pred.stopLossPrice.isFinite())
+
+        val scanSetup = com.example.quant.IntradayScannerEngine.evaluateTicker(
+            symbol = "FLAT",
+            exchange = "NASDAQ",
+            companyName = "Flat Test",
+            timeframe = com.example.data.model.ChartTimeframe.MIN5,
+            bars = flatBars,
+            quote = null
+        )
+        assertTrue(scanSetup != null)
+        assertTrue(scanSetup!!.entryLow > 0.0 && scanSetup.riskRewardRatio.isFinite())
+    }
 }
 

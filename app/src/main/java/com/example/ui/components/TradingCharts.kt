@@ -157,25 +157,25 @@ fun PriceCandlestickChart(
         onViewportChanged?.invoke(startIndex, visibleCount)
     }
 
-    val visibleBars = bars.subList(startIndex, endIndex)
-    val ema21 = technicals.ema21Series.subList(startIndex, endIndex)
-    val ema50 = technicals.ema50Series.subList(startIndex, endIndex)
-    val bbUpper = technicals.bollingerUpperSeries.subList(startIndex, endIndex)
-    val bbLower = technicals.bollingerLowerSeries.subList(startIndex, endIndex)
-    val vwapSeries = technicals.vwapSeries.subList(startIndex, endIndex)
-    val stSeries = technicals.supertrendSeries.subList(startIndex, endIndex)
-    val stBullSeries = technicals.supertrendBullSeries.subList(startIndex, endIndex)
+    val visibleBars = bars.safeSlice(startIndex, endIndex)
+    val ema21 = technicals.ema21Series.safeSlice(startIndex, endIndex)
+    val ema50 = technicals.ema50Series.safeSlice(startIndex, endIndex)
+    val bbUpper = technicals.bollingerUpperSeries.safeSlice(startIndex, endIndex)
+    val bbLower = technicals.bollingerLowerSeries.safeSlice(startIndex, endIndex)
+    val vwapSeries = technicals.vwapSeries.safeSlice(startIndex, endIndex)
+    val stSeries = technicals.supertrendSeries.safeSlice(startIndex, endIndex)
+    val stBullSeries = technicals.supertrendBullSeries.safeSlice(startIndex, endIndex)
     val ichiTenkan = if (technicals.ichimokuTenkanSeries.size == bars.size) {
-        technicals.ichimokuTenkanSeries.subList(startIndex, endIndex)
+        technicals.ichimokuTenkanSeries.safeSlice(startIndex, endIndex)
     } else emptyList()
     val ichiKijun = if (technicals.ichimokuKijunSeries.size == bars.size) {
-        technicals.ichimokuKijunSeries.subList(startIndex, endIndex)
+        technicals.ichimokuKijunSeries.safeSlice(startIndex, endIndex)
     } else emptyList()
     val ichiSenA = if (technicals.ichimokuSenkouASeries.size == bars.size) {
-        technicals.ichimokuSenkouASeries.subList(startIndex, endIndex)
+        technicals.ichimokuSenkouASeries.safeSlice(startIndex, endIndex)
     } else emptyList()
     val ichiSenB = if (technicals.ichimokuSenkouBSeries.size == bars.size) {
-        technicals.ichimokuSenkouBSeries.subList(startIndex, endIndex)
+        technicals.ichimokuSenkouBSeries.safeSlice(startIndex, endIndex)
     } else emptyList()
 
     val visibleVolumeProfile = remember(visibleBars, showVolumeProfile) {
@@ -305,6 +305,14 @@ fun PriceCandlestickChart(
     val zoneTextPaint = remember(zoneLabelPx) {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.White.copy(alpha = 0.85f).toArgb()
+            textSize = zoneLabelPx
+            textAlign = Paint.Align.LEFT
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+    }
+    val levelPillTextPaint = remember(zoneLabelPx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.White.toArgb()
             textSize = zoneLabelPx
             textAlign = Paint.Align.LEFT
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
@@ -492,8 +500,12 @@ fun PriceCandlestickChart(
             }
         }
 
-        if (showTradeLevels) {
+        if (showTradeLevels || showTrendlines) {
             val stopLossPct = ((technicals.stopLossLevel - technicals.currentPrice) / technicals.currentPrice.coerceAtLeast(0.01)) * 100.0
+            val activeSup = technicals.structureAnalysis?.trendlines?.firstOrNull { it.isSupport }?.projectedCurrentPrice
+                ?: technicals.pivotLevels.s1
+            val activeRes = technicals.structureAnalysis?.trendlines?.firstOrNull { !it.isSupport }?.projectedCurrentPrice
+                ?: technicals.pivotLevels.r1
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -501,29 +513,49 @@ fun PriceCandlestickChart(
                     .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(color = AiCyan.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
-                    Text(
-                        text = "BUY ${formatAxisPrice(technicals.entryZoneLow, currencySymbol)}–${formatAxisPrice(technicals.entryZoneHigh, currencySymbol)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = AiCyan,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                if (showTradeLevels) {
+                    Surface(color = AiCyan.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "BUY ${formatAxisPrice(technicals.entryZoneLow, currencySymbol)}–${formatAxisPrice(technicals.entryZoneHigh, currencySymbol)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AiCyan,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Surface(color = BullEmeraldDim.copy(alpha = 0.9f), shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "TP1 ${formatAxisPrice(technicals.takeProfit1, currencySymbol)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BullEmerald,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Surface(color = BearCoralDim.copy(alpha = 0.9f), shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "SL ${formatAxisPrice(technicals.stopLossLevel, currencySymbol)} (${String.format(Locale.US, "%.1f%%", stopLossPct)})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BearCoral,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
-                Surface(color = BullEmeraldDim.copy(alpha = 0.9f), shape = RoundedCornerShape(6.dp)) {
-                    Text(
-                        text = "TP1 ${formatAxisPrice(technicals.takeProfit1, currencySymbol)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BullEmerald,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-                Surface(color = BearCoralDim.copy(alpha = 0.9f), shape = RoundedCornerShape(6.dp)) {
-                    Text(
-                        text = "SL ${formatAxisPrice(technicals.stopLossLevel, currencySymbol)} (${String.format(Locale.US, "%.1f%%", stopLossPct)})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = BearCoral,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                if (showTrendlines) {
+                    Surface(color = BullEmeraldDim.copy(alpha = 0.72f), shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "SUP ${formatAxisPrice(activeSup, currencySymbol)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BullEmerald,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                    Surface(color = BearCoralDim.copy(alpha = 0.72f), shape = RoundedCornerShape(6.dp)) {
+                        Text(
+                            text = "RES ${formatAxisPrice(activeRes, currencySymbol)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BearCoral,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
                 if (visibleVolumeProfile != null) {
                     Surface(color = RiskAmber.copy(alpha = 0.18f), shape = RoundedCornerShape(6.dp)) {
@@ -683,6 +715,99 @@ fun PriceCandlestickChart(
 
                 fun yFor(price: Double): Float {
                     return topPad + chartH * (1f - ((price - minPrice) / range).toFloat())
+                }
+
+                val lastBarForAxis = visibleBars.last()
+                val lastAxisY = yFor(lastBarForAxis.close).coerceIn(topPad, chartBottom)
+                val axisPillH = priceTagPx + 10f
+                val lastAxisPillTop = (lastAxisY - axisPillH / 2f).coerceIn(topPad, chartBottom - axisPillH)
+                val occupiedAxisPills = mutableListOf(
+                    (lastAxisPillTop - 2f)..(lastAxisPillTop + axisPillH + 2f)
+                )
+                val inlinePillH = zoneLabelPx + 8f
+                val occupiedInlineLeftYs = mutableListOf<ClosedFloatingPointRange<Float>>()
+
+                fun drawLevelInlinePill(
+                    text: String,
+                    anchorY: Float,
+                    accentColor: Color,
+                    preferredX: Float = 6f,
+                    avoidLeftOverlap: Boolean = true,
+                    placeAbove: Boolean = true
+                ) {
+                    levelPillTextPaint.color = accentColor.toArgb()
+                    val textW = levelPillTextPaint.measureText(text)
+                    val boxW = textW + 10f
+                    val boxX = preferredX.coerceIn(4f, (plotW - boxW - 4f).coerceAtLeast(4f))
+                    var boxTop = if (placeAbove) {
+                        anchorY - inlinePillH - 2f
+                    } else {
+                        anchorY + 2f
+                    }.coerceIn(topPad + 1f, (chartBottom - inlinePillH - 1f).coerceAtLeast(topPad + 1f))
+
+                    if (avoidLeftOverlap && boxX < plotW * 0.45f) {
+                        val stepShift = inlinePillH + 2f
+                        var attempts = 0
+                        while (attempts < 4 && occupiedInlineLeftYs.any { boxTop <= it.endInclusive && (boxTop + inlinePillH) >= it.start }) {
+                            val altUp = (boxTop - stepShift).coerceAtLeast(topPad + 1f)
+                            val altDown = (boxTop + stepShift).coerceAtMost((chartBottom - inlinePillH - 1f).coerceAtLeast(topPad + 1f))
+                            boxTop = if (placeAbove && altUp != boxTop) altUp else altDown
+                            attempts++
+                        }
+                        occupiedInlineLeftYs.add(boxTop..(boxTop + inlinePillH))
+                    }
+
+                    drawRoundRect(
+                        color = ObsidianBg.copy(alpha = 0.88f),
+                        topLeft = Offset(boxX, boxTop),
+                        size = Size(boxW, inlinePillH),
+                        cornerRadius = CornerRadius(5f, 5f)
+                    )
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.72f),
+                        topLeft = Offset(boxX, boxTop),
+                        size = Size(boxW, inlinePillH),
+                        cornerRadius = CornerRadius(5f, 5f),
+                        style = Stroke(width = 1.2f)
+                    )
+                    drawContext.canvas.nativeCanvas.drawText(
+                        text,
+                        boxX + 5f,
+                        boxTop + inlinePillH / 2f + zoneLabelPx * 0.34f,
+                        levelPillTextPaint
+                    )
+                }
+
+                fun drawLevelAxisPill(price: Double, accentColor: Color) {
+                    if (price !in minPrice..maxPrice) return
+                    val y = yFor(price).coerceIn(topPad, chartBottom)
+                    val pTop = (y - inlinePillH / 2f).coerceIn(topPad, (chartBottom - inlinePillH).coerceAtLeast(topPad))
+                    val rangePill = (pTop - 1.5f)..(pTop + inlinePillH + 1.5f)
+                    if (occupiedAxisPills.any { rangePill.start <= it.endInclusive && rangePill.endInclusive >= it.start }) {
+                        return
+                    }
+                    occupiedAxisPills.add(rangePill)
+                    val pillWidth = (w - plotW - 6f).coerceAtLeast(24f)
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.22f),
+                        topLeft = Offset(plotW + 4f, pTop),
+                        size = Size(pillWidth, inlinePillH),
+                        cornerRadius = CornerRadius(5f, 5f)
+                    )
+                    drawRoundRect(
+                        color = accentColor.copy(alpha = 0.85f),
+                        topLeft = Offset(plotW + 4f, pTop),
+                        size = Size(pillWidth, inlinePillH),
+                        cornerRadius = CornerRadius(5f, 5f),
+                        style = Stroke(width = 1.1f)
+                    )
+                    levelPillTextPaint.color = accentColor.toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(
+                        formatAxisPrice(price, currencySymbol),
+                        plotW + 7f,
+                        pTop + inlinePillH / 2f + zoneLabelPx * 0.34f,
+                        levelPillTextPaint
+                    )
                 }
 
                 // Horizontal gridlines + Right Y-Axis price scale
@@ -975,54 +1100,105 @@ fun PriceCandlestickChart(
                     }
                 }
 
-                // Auto-Drawn Support & Resistance Trendlines
+                // Auto-Drawn Support & Resistance Trendlines + Key Pivot S1/R1 Price Lines
                 val structure = technicals.structureAnalysis
-                if (showTrendlines && structure != null && structure.trendlines.isNotEmpty()) {
-                    structure.trendlines.forEach { line ->
-                        val drawStartIdx = max(line.start.barIndex, startIndex)
-                        val drawEndIdx = min(line.end.barIndex, endIndex - 1)
-                        if (drawEndIdx <= drawStartIdx) return@forEach
-
-                        val startPrice = line.start.price + line.slopePerBar * (drawStartIdx - line.start.barIndex)
-                        val endPrice = line.start.price + line.slopePerBar * (drawEndIdx - line.start.barIndex)
-                        val x1 = stepX * (drawStartIdx - startIndex) + stepX * 0.5f
-                        val x2 = stepX * (drawEndIdx - startIndex) + stepX * 0.5f
-                        val y1 = yFor(startPrice).coerceIn(topPad, chartBottom)
-                        val y2 = yFor(endPrice).coerceIn(topPad, chartBottom)
-
-                        val lineColor = if (line.isSupport) {
-                            if (line.breakoutTriggered) BearCoral else BullEmerald
-                        } else {
-                            if (line.breakoutTriggered) BullEmerald else BearCoral
-                        }
+                if (showTrendlines) {
+                    val srDash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                    val s1Price = technicals.pivotLevels.s1
+                    if (s1Price in minPrice..maxPrice) {
+                        val s1Y = yFor(s1Price)
                         drawLine(
-                            color = lineColor.copy(alpha = 0.85f),
-                            start = Offset(x1, y1),
-                            end = Offset(x2, y2),
-                            strokeWidth = if (line.breakoutTriggered) 2.8f else 2.1f,
-                            cap = StrokeCap.Round
+                            color = BullEmerald.copy(alpha = 0.60f),
+                            start = Offset(0f, s1Y),
+                            end = Offset(plotW, s1Y),
+                            strokeWidth = 1.5f,
+                            pathEffect = srDash
                         )
-                        if (line.start.barIndex in startIndex until endIndex) {
+                        drawLevelInlinePill(
+                            text = "SUP ${formatAxisPrice(s1Price, currencySymbol)}",
+                            anchorY = s1Y,
+                            accentColor = BullEmerald,
+                            preferredX = 6f,
+                            placeAbove = false
+                        )
+                        drawLevelAxisPill(s1Price, BullEmerald)
+                    }
+                    val r1Price = technicals.pivotLevels.r1
+                    if (r1Price in minPrice..maxPrice) {
+                        val r1Y = yFor(r1Price)
+                        drawLine(
+                            color = BearCoral.copy(alpha = 0.60f),
+                            start = Offset(0f, r1Y),
+                            end = Offset(plotW, r1Y),
+                            strokeWidth = 1.5f,
+                            pathEffect = srDash
+                        )
+                        drawLevelInlinePill(
+                            text = "RES ${formatAxisPrice(r1Price, currencySymbol)}",
+                            anchorY = r1Y,
+                            accentColor = BearCoral,
+                            preferredX = 6f,
+                            placeAbove = true
+                        )
+                        drawLevelAxisPill(r1Price, BearCoral)
+                    }
+
+                    if (structure != null && structure.trendlines.isNotEmpty()) {
+                        structure.trendlines.forEach { line ->
+                            val drawStartIdx = max(line.start.barIndex, startIndex)
+                            val drawEndIdx = min(line.end.barIndex, endIndex - 1)
+                            if (drawEndIdx <= drawStartIdx) return@forEach
+
+                            val startPrice = line.start.price + line.slopePerBar * (drawStartIdx - line.start.barIndex)
+                            val endPrice = line.start.price + line.slopePerBar * (drawEndIdx - line.start.barIndex)
+                            val x1 = stepX * (drawStartIdx - startIndex) + stepX * 0.5f
+                            val x2 = stepX * (drawEndIdx - startIndex) + stepX * 0.5f
+                            val y1 = yFor(startPrice).coerceIn(topPad, chartBottom)
+                            val y2 = yFor(endPrice).coerceIn(topPad, chartBottom)
+
+                            val lineColor = if (line.isSupport) {
+                                if (line.breakoutTriggered) BearCoral else BullEmerald
+                            } else {
+                                if (line.breakoutTriggered) BullEmerald else BearCoral
+                            }
+                            drawLine(
+                                color = lineColor.copy(alpha = 0.85f),
+                                start = Offset(x1, y1),
+                                end = Offset(x2, y2),
+                                strokeWidth = if (line.breakoutTriggered) 2.8f else 2.1f,
+                                cap = StrokeCap.Round
+                            )
+                            if (line.start.barIndex in startIndex until endIndex) {
+                                drawCircle(
+                                    color = lineColor,
+                                    radius = 4f,
+                                    center = Offset(x1, y1)
+                                )
+                            }
                             drawCircle(
                                 color = lineColor,
-                                radius = 4f,
-                                center = Offset(x1, y1)
+                                radius = if (line.breakoutTriggered) 5.5f else 3.8f,
+                                center = Offset(x2, y2)
                             )
+                            val priceTag = formatAxisPrice(endPrice, currencySymbol)
+                            val tag = if (line.isSupport) {
+                                "SUP $priceTag • ${line.status}"
+                            } else {
+                                "RES $priceTag • ${line.status}"
+                            }
+                            levelPillTextPaint.color = lineColor.toArgb()
+                            val tagW = levelPillTextPaint.measureText(tag)
+                            val labelX = (x2 - tagW - 14f).coerceIn(4f, (plotW - tagW - 14f).coerceAtLeast(4f))
+                            drawLevelInlinePill(
+                                text = tag,
+                                anchorY = y2,
+                                accentColor = lineColor,
+                                preferredX = labelX,
+                                avoidLeftOverlap = false,
+                                placeAbove = !line.isSupport
+                            )
+                            drawLevelAxisPill(endPrice, lineColor)
                         }
-                        drawCircle(
-                            color = lineColor,
-                            radius = if (line.breakoutTriggered) 5.5f else 3.8f,
-                            center = Offset(x2, y2)
-                        )
-                        val tag = if (line.isSupport) "SUP: ${line.status}" else "RES: ${line.status}"
-                        val tagW = zoneTextPaint.measureText(tag)
-                        val labelX = (x2 - tagW - 6f).coerceIn(4f, (plotW - tagW - 4f).coerceAtLeast(4f))
-                        val labelY = if (line.isSupport) {
-                            (y2 + zoneLabelPx + 4f).coerceAtMost(chartBottom - 4f)
-                        } else {
-                            (y2 - 5f).coerceAtLeast(topPad + zoneLabelPx)
-                        }
-                        drawContext.canvas.nativeCanvas.drawText(tag, labelX, labelY, zoneTextPaint)
                     }
                 }
 
@@ -1083,6 +1259,13 @@ fun PriceCandlestickChart(
                             strokeWidth = 1.4f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
                         )
+                        drawLevelInlinePill(
+                            text = "ENTRY ${formatAxisPrice(entryLow, currencySymbol)}–${formatAxisPrice(entryHigh, currencySymbol)}",
+                            anchorY = top,
+                            accentColor = AiCyan,
+                            preferredX = 6f,
+                            placeAbove = true
+                        )
                     }
 
                     val levelDash = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)
@@ -1100,6 +1283,14 @@ fun PriceCandlestickChart(
                             strokeWidth = 2.2f,
                             pathEffect = levelDash
                         )
+                        drawLevelInlinePill(
+                            text = "SL ${formatAxisPrice(technicals.stopLossLevel, currencySymbol)}",
+                            anchorY = slY,
+                            accentColor = BearCoral,
+                            preferredX = 6f,
+                            placeAbove = false
+                        )
+                        drawLevelAxisPill(technicals.stopLossLevel, BearCoral)
                     }
 
                     if (technicals.takeProfit1 in minPrice..maxPrice) {
@@ -1111,6 +1302,14 @@ fun PriceCandlestickChart(
                             strokeWidth = 2.2f,
                             pathEffect = levelDash
                         )
+                        drawLevelInlinePill(
+                            text = "TP1 ${formatAxisPrice(technicals.takeProfit1, currencySymbol)}",
+                            anchorY = tpY,
+                            accentColor = BullEmerald,
+                            preferredX = 6f,
+                            placeAbove = true
+                        )
+                        drawLevelAxisPill(technicals.takeProfit1, BullEmerald)
                     }
                 }
 
@@ -1368,7 +1567,7 @@ fun PriceCandlestickChart(
                         }
                     }
 
-                    // Show selected marker's suggested Target & Stop-Loss preview segment on chart
+                    // Show selected marker's suggested Target & Stop-Loss preview segment + amounts on chart
                     activeMarker?.let { sel ->
                         val localIdx = sel.barIndex - startIndex
                         if (localIdx in visibleBars.indices) {
@@ -1384,6 +1583,14 @@ fun PriceCandlestickChart(
                                     strokeWidth = 2f,
                                     pathEffect = guideDash
                                 )
+                                drawLevelInlinePill(
+                                    text = "SL ${formatAxisPrice(sl, currencySymbol)}",
+                                    anchorY = ySl,
+                                    accentColor = BearCoral,
+                                    preferredX = endX + 4f,
+                                    avoidLeftOverlap = false,
+                                    placeAbove = false
+                                )
                             }
                             sel.targetPrice?.takeIf { it in minPrice..maxPrice }?.let { tp ->
                                 val yTp = yFor(tp)
@@ -1393,6 +1600,14 @@ fun PriceCandlestickChart(
                                     end = Offset(endX, yTp),
                                     strokeWidth = 2f,
                                     pathEffect = guideDash
+                                )
+                                drawLevelInlinePill(
+                                    text = "TP ${formatAxisPrice(tp, currencySymbol)}",
+                                    anchorY = yTp,
+                                    accentColor = BullEmerald,
+                                    preferredX = endX + 4f,
+                                    avoidLeftOverlap = false,
+                                    placeAbove = true
                                 )
                             }
                         }
@@ -1682,9 +1897,9 @@ fun OscillatorSubChart(
                     drawPath(dPath, color = RiskAmber, style = Stroke(1.9f, cap = StrokeCap.Round))
                 }
                 OscillatorType.MACD -> {
-                    val mSlice = technicals.macdSeries.subList(safeStart, safeEnd)
-                    val sSlice = technicals.macdSignalSeries.subList(safeStart, safeEnd)
-                    val hSlice = technicals.macdHistSeries.subList(safeStart, safeEnd)
+                    val mSlice = technicals.macdSeries.safeSlice(safeStart, safeEnd)
+                    val sSlice = technicals.macdSignalSeries.safeSlice(safeStart, safeEnd)
+                    val hSlice = technicals.macdHistSeries.safeSlice(safeStart, safeEnd)
 
                     val allVals = (mSlice + sSlice + hSlice).filterNotNull()
                     val maxAbs = allVals.maxOfOrNull { abs(it) }?.coerceAtLeast(0.01) ?: 1.0
@@ -1728,12 +1943,8 @@ fun OscillatorSubChart(
                     drawPath(sigPath, color = RiskAmber, style = Stroke(1.9f))
                 }
                 OscillatorType.SQUEEZE_MOMENTUM -> {
-                    val momSlice = if (technicals.squeezeMomentumSeries.size >= safeEnd) {
-                        technicals.squeezeMomentumSeries.subList(safeStart, safeEnd)
-                    } else emptyList()
-                    val sqzSlice = if (technicals.squeezeOnSeries.size >= safeEnd) {
-                        technicals.squeezeOnSeries.subList(safeStart, safeEnd)
-                    } else emptyList()
+                    val momSlice = technicals.squeezeMomentumSeries.safeSlice(safeStart, safeEnd)
+                    val sqzSlice = technicals.squeezeOnSeries.safeSlice(safeStart, safeEnd)
 
                     val maxAbs = momSlice.filterNotNull().maxOfOrNull { abs(it) }?.coerceAtLeast(0.01) ?: 1.0
                     val midY = h / 2f
@@ -1877,9 +2088,10 @@ fun RlEquityCurveChart(
                 val benchPath = Path()
                 val stratPath = Path()
                 val fillPath = Path()
-                val stepX = plotW / (strategyCurve.size - 1).coerceAtLeast(1)
+                val curveCount = min(strategyCurve.size, benchmarkCurve.size)
+                val stepX = plotW / (curveCount - 1).coerceAtLeast(1)
 
-                for (i in strategyCurve.indices) {
+                for (i in 0 until curveCount) {
                     val x = stepX * i
                     val ys = yFor(strategyCurve[i])
                     val yb = yFor(benchmarkCurve[i])
@@ -1947,5 +2159,10 @@ private fun formatAxisPrice(value: Double, currencySymbol: String): String {
 
 private fun formatCompact(v: Double): String =
     if (v < 10.0) String.format(Locale.US, "%.3f", v) else String.format(Locale.US, "%.2f", v)
+
+private fun <T> List<T>.safeSlice(start: Int, end: Int): List<T> {
+    if (isEmpty() || start >= size || end <= start) return emptyList()
+    return subList(start.coerceAtLeast(0), end.coerceAtMost(size))
+}
 
 private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
