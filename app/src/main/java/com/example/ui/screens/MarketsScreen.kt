@@ -55,9 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AlertType
+import com.example.data.model.AssetClass
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.TradingViewQuote
 import com.example.data.model.UiState
+import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import com.example.data.remote.isIndianStock
 import com.example.ui.components.ErrorCard
@@ -84,8 +86,14 @@ import java.util.Locale
 
 private enum class MarketFilter(val label: String) {
     ALL("All Markets"),
+    STOCKS("Stocks"),
+    CRYPTO("Crypto"),
+    FOREX("Forex"),
+    COMMODITIES("Commodities"),
+    FUTURES("Futures"),
+    INDICES("Indices"),
     INDIA("India NSE"),
-    US("US Markets"),
+    US("US Stocks"),
     WATCHLIST("Watchlist"),
     BULLISH("Bullish Consensus"),
     OVERSOLD("RSI < 38"),
@@ -95,18 +103,26 @@ private enum class MarketFilter(val label: String) {
 }
 
 private val QuickStockPresets = listOf(
+    "BTCUSDT" to "BINANCE",
+    "ETHUSDT" to "BINANCE",
+    "SOLUSDT" to "BINANCE",
+    "EURUSD" to "FX",
+    "USDINR" to "FX_IDC",
+    "USDJPY" to "FX",
+    "XAUUSD" to "OANDA",
+    "USOIL" to "TVC",
+    "ES1!" to "CME_MINI",
+    "NQ1!" to "CME_MINI",
+    "GC1!" to "COMEX",
+    "CL1!" to "NYMEX",
+    "NIFTY" to "NSE",
+    "SPX" to "SP",
     "RELIANCE" to "NSE",
     "TCS" to "NSE",
     "HDFCBANK" to "NSE",
-    "INFY" to "NSE",
-    "ICICIBANK" to "NSE",
-    "SBIN" to "NSE",
-    "TATAMOTORS" to "NSE",
     "NVDA" to "NASDAQ",
     "AAPL" to "NASDAQ",
-    "MSFT" to "NASDAQ",
-    "TSLA" to "NASDAQ",
-    "SPY" to "AMEX"
+    "TSLA" to "NASDAQ"
 )
 
 @Composable
@@ -118,6 +134,7 @@ fun MarketsScreen(
     val quotesUi by viewModel.marketQuotesState.collectAsStateWithLifecycle()
     val watchlistUi by viewModel.watchlistState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchAssetFilter by viewModel.searchAssetFilter.collectAsStateWithLifecycle()
     val searchUi by viewModel.searchResultsState.collectAsStateWithLifecycle()
     val intradayScanUi by viewModel.intradayScanState.collectAsStateWithLifecycle()
     val scannerTimeframe by viewModel.scannerTimeframe.collectAsStateWithLifecycle()
@@ -154,7 +171,7 @@ fun MarketsScreen(
                 ) {
                     Column {
                         Text(
-                            text = "TRADINGVIEW GLOBAL & INDIA NSE SCANNER",
+                            text = "TRADINGVIEW GLOBAL MULTI-ASSET SCANNER",
                             style = MaterialTheme.typography.labelMedium,
                             color = AiCyan
                         )
@@ -176,7 +193,7 @@ fun MarketsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { viewModel.onSearchQueryChanged(it) },
-                    placeholder = { Text("Search Indian & US stocks (e.g. RELIANCE, TCS, NVDA)...") },
+                    placeholder = { Text("Search Stocks, Crypto, Forex, Gold, Futures...") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -193,11 +210,11 @@ fun MarketsScreen(
                 )
             }
 
-            // Quick-pick Indian NSE & US Tickers for 1-tap Chart & Search
+            // Quick-pick Multi-Asset Tickers for 1-tap Chart & Search
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "Quick Open Chart (India NSE & US)",
+                        text = "Quick Open Real-Time Chart (Crypto, FX, Gold, Futures & Stocks)",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextMuted
                     )
@@ -228,8 +245,39 @@ fun MarketsScreen(
             }
 
             if (searchQuery.isNotBlank()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = searchAssetFilter == null,
+                            onClick = { viewModel.selectSearchAssetFilter(null) },
+                            label = { Text("All") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = AiCyanDim,
+                                selectedLabelColor = AiCyan
+                            ),
+                            modifier = Modifier.testTag("search_filter_all")
+                        )
+                        AssetClass.entries.forEach { ac ->
+                            FilterChip(
+                                selected = searchAssetFilter == ac,
+                                onClick = { viewModel.selectSearchAssetFilter(ac) },
+                                label = { Text(ac.label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = AiCyanDim,
+                                    selectedLabelColor = AiCyan
+                                ),
+                                modifier = Modifier.testTag("search_filter_${ac.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
                 when (val s = searchUi) {
-                    is UiState.Loading -> item { LoadingCard("Searching TradingView India & Global symbols...") }
+                    is UiState.Loading -> item { LoadingCard("Searching TradingView global markets...") }
                     is UiState.Error -> item { ErrorCard(s.message) }
                     is UiState.Success -> {
                         if (s.data.isEmpty()) {
@@ -272,6 +320,17 @@ fun MarketsScreen(
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold
                                                 )
+                                                Surface(
+                                                    color = AiCyanDim,
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = hit.assetClass.shortBadge,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = AiCyan,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
                                                 if (isInd) {
                                                     Surface(
                                                         color = BullEmeraldDim,
@@ -298,7 +357,7 @@ fun MarketsScreen(
                                                     hit.symbol,
                                                     hit.exchange,
                                                     hit.description,
-                                                    "Equities"
+                                                    hit.assetClass.label
                                                 )
                                             }
                                         ) {
@@ -369,11 +428,22 @@ fun MarketsScreen(
                     }
                     is UiState.Success -> {
                         val suggestions = buildMarketSuggestions(qState.data)
-                        if (suggestions.isNotEmpty() && selectedFilter in setOf(MarketFilter.ALL, MarketFilter.INDIA, MarketFilter.US)) {
+                        val suggestionFilterMatch = selectedFilter in setOf(
+                            MarketFilter.ALL, MarketFilter.STOCKS, MarketFilter.CRYPTO,
+                            MarketFilter.FOREX, MarketFilter.COMMODITIES, MarketFilter.FUTURES,
+                            MarketFilter.INDICES, MarketFilter.INDIA, MarketFilter.US
+                        )
+                        if (suggestions.isNotEmpty() && suggestionFilterMatch) {
                             val scopedSuggestions = suggestions.filter { s ->
                                 when (selectedFilter) {
+                                    MarketFilter.STOCKS -> s.quote.assetClass == AssetClass.STOCKS
+                                    MarketFilter.CRYPTO -> s.quote.assetClass == AssetClass.CRYPTO
+                                    MarketFilter.FOREX -> s.quote.assetClass == AssetClass.FOREX
+                                    MarketFilter.COMMODITIES -> s.quote.assetClass == AssetClass.COMMODITIES
+                                    MarketFilter.FUTURES -> s.quote.assetClass == AssetClass.FUTURES
+                                    MarketFilter.INDICES -> s.quote.assetClass == AssetClass.INDICES
                                     MarketFilter.INDIA -> isIndianStock(s.quote.exchange, s.quote.symbol)
-                                    MarketFilter.US -> !isIndianStock(s.quote.exchange, s.quote.symbol)
+                                    MarketFilter.US -> s.quote.assetClass == AssetClass.STOCKS && !isIndianStock(s.quote.exchange, s.quote.symbol)
                                     else -> true
                                 }
                             }
@@ -408,8 +478,14 @@ fun MarketsScreen(
                         val filtered = qState.data.filter { q ->
                             when (selectedFilter) {
                                 MarketFilter.ALL -> true
+                                MarketFilter.STOCKS -> q.assetClass == AssetClass.STOCKS
+                                MarketFilter.CRYPTO -> q.assetClass == AssetClass.CRYPTO
+                                MarketFilter.FOREX -> q.assetClass == AssetClass.FOREX
+                                MarketFilter.COMMODITIES -> q.assetClass == AssetClass.COMMODITIES
+                                MarketFilter.FUTURES -> q.assetClass == AssetClass.FUTURES
+                                MarketFilter.INDICES -> q.assetClass == AssetClass.INDICES
                                 MarketFilter.INDIA -> isIndianStock(q.exchange, q.symbol)
-                                MarketFilter.US -> !isIndianStock(q.exchange, q.symbol)
+                                MarketFilter.US -> q.assetClass == AssetClass.STOCKS && !isIndianStock(q.exchange, q.symbol)
                                 MarketFilter.WATCHLIST -> q.symbol.uppercase() in watchlistSet
                                 MarketFilter.BULLISH -> q.tvRecommendAll >= 0.1
                                 MarketFilter.OVERSOLD -> (q.tvRsi ?: 50.0) < 38.0
@@ -517,11 +593,24 @@ private fun MarketStockCard(
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = quote.exchange.ifBlank { "US" },
+                                text = quote.exchange.ifBlank { quote.assetClass.shortBadge },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isIndianStock(quote.exchange, quote.symbol)) BullEmerald else TextMuted,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
+                        }
+                        if (quote.assetClass != AssetClass.STOCKS) {
+                            Surface(
+                                color = AiCyanDim,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = quote.assetClass.shortBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AiCyan,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     Text(
@@ -538,7 +627,7 @@ private fun MarketStockCard(
                 ) {
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
-                            text = "$currency${String.format(Locale.US, "%,.2f", quote.price)}",
+                            text = "$currency${formatAssetNumber(quote.price, quote.exchange, quote.symbol, withThousands = true)}",
                             style = MonoNumericMedium
                         )
                         Surface(
@@ -633,8 +722,9 @@ private fun buildMarketSuggestions(quotes: List<TradingViewQuote>): List<MarketS
                 isUp -> "Bullish above EMA20"
                 else -> "Protect capital / stay flat"
             }
-            val sl = (q.price - 1.8 * atr).coerceAtLeast(0.01)
-            val target = if (isUp) q.price + 2.4 * atr else (q.price - 2.0 * atr).coerceAtLeast(0.01)
+            val priceFloor = (q.price * 0.0001).coerceAtLeast(1e-7)
+            val sl = (q.price - 1.8 * atr).coerceAtLeast(priceFloor)
+            val target = if (isUp) q.price + 2.4 * atr else (q.price - 2.0 * atr).coerceAtLeast(priceFloor)
             MarketSuggestionItem(
                 quote = q,
                 isUp = isUp,
@@ -706,7 +796,7 @@ private fun MarketSuggestionCard(
                 }
             }
             Text(
-                text = "$currency${String.format(Locale.US, "%,.2f", q.price)}  (${String.format(Locale.US, "%+.2f%%", q.changePct)})",
+                text = "$currency${formatAssetNumber(q.price, q.exchange, q.symbol, withThousands = true)}  (${String.format(Locale.US, "%+.2f%%", q.changePct)})",
                 style = MonoNumericSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -721,12 +811,12 @@ private fun MarketSuggestionCard(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "TGT $currency${String.format(Locale.US, "%.0f", suggestion.targetPrice)}",
+                    text = "TGT $currency${formatAssetNumber(suggestion.targetPrice, q.exchange, q.symbol)}",
                     style = MonoNumericSmall,
                     color = dirColor
                 )
                 Text(
-                    text = "SL $currency${String.format(Locale.US, "%.0f", suggestion.stopLoss)}",
+                    text = "SL $currency${formatAssetNumber(suggestion.stopLoss, q.exchange, q.symbol)}",
                     style = MonoNumericSmall,
                     color = BearCoral
                 )

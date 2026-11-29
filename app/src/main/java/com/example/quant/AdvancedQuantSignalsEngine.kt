@@ -157,7 +157,7 @@ object AdvancedQuantSignalsEngine {
         } else {
             (garchDailyVol * sqrt(horizonBars.toDouble()) * 1.28).coerceIn(0.015, 0.22)
         }
-        val conformalLow = (lastPrice * (1.0 - q80)).coerceAtLeast(0.01)
+        val conformalLow = (lastPrice * (1.0 - q80)).coerceAtLeast(1e-7)
         val conformalHigh = lastPrice * (1.0 + q80)
 
         // 7. Stratified Deterministic Monte Carlo (500 paths) with Jump-Diffusion for 95% VaR & CVaR

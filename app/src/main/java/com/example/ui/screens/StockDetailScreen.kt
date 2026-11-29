@@ -14,23 +14,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -63,14 +59,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AiForecastResult
+import com.example.data.model.AssetClass
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.OscillatorType
 import com.example.data.model.TimeframeCategory
 import com.example.data.model.UiState
+import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import com.example.quant.StrongPredictionResult
 import com.example.quant.TradeSuggestion
@@ -78,6 +74,7 @@ import com.example.ui.components.AddRiskAlertDialog
 import com.example.ui.components.ChartPatternRecognitionCard
 import com.example.ui.components.CompactMultiAiComparisonStrip
 import com.example.ui.components.ErrorCard
+import com.example.ui.components.FullScreenTradingViewTerminal
 import com.example.ui.components.InstitutionalQuantEdgeCard
 import com.example.ui.components.InteractivePositionCalculatorCard
 import com.example.ui.components.KeyLevelsAndPivotsCard
@@ -274,14 +271,32 @@ fun StockDetailScreen(
                                             text = q.companyName,
                                             style = MaterialTheme.typography.titleMedium
                                         )
-                                        Text(
-                                            text = "${q.exchange.ifBlank { "US" }} • ${q.sector}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "${q.exchange.ifBlank { q.assetClass.shortBadge }} • ${q.sector}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
+                                            )
+                                            if (q.assetClass != AssetClass.STOCKS) {
+                                                Surface(
+                                                    color = AiCyanDim,
+                                                    shape = RoundedCornerShape(4.dp)
+                                                ) {
+                                                    Text(
+                                                        text = q.assetClass.shortBadge,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = AiCyan,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(
-                                            text = "$currency${fmt(q.price)}",
+                                            text = "$currency${formatAssetNumber(q.price, q.exchange, q.symbol, withThousands = true)}",
                                             style = MonoNumericLarge
                                         )
                                         Text(
@@ -328,6 +343,7 @@ fun StockDetailScreen(
                             bars = bundle.bars,
                             technicals = tech,
                             currencySymbol = currency,
+                            exchangeHint = q.exchange,
                             timeframe = bundle.timeframe,
                             predictedUp = predictedUp,
                             showBollinger = showBollinger,
@@ -511,7 +527,20 @@ fun StockDetailScreen(
                             currencySymbol = currency,
                             defaultCapital = riskProfile.accountCapital,
                             defaultRiskPct = riskProfile.defaultRiskPerTradePct,
-                            technicals = tech
+                            technicals = tech,
+                            onApplyToPositionEditor = { entry, stopLoss, target, shares ->
+                                viewModel.addPosition(
+                                    symbol = q.symbol,
+                                    exchange = q.exchange,
+                                    companyName = q.companyName,
+                                    shares = shares,
+                                    avgEntryPrice = entry,
+                                    stopLossPrice = stopLoss,
+                                    takeProfitPrice = target,
+                                    maxRiskPercent = riskProfile.defaultRiskPerTradePct,
+                                    notes = "From ${bundle.timeframe.label} R:R Planner"
+                                )
+                            }
                         )
                     }
 
@@ -583,176 +612,78 @@ fun StockDetailScreen(
         }
     }
 
-    // Full-Screen Interactive Chart Modal
+    // Full-Screen TradingView Terminal Modal
     val currentSuccess = (intelState as? UiState.Success)?.data
     if (showFullChart && currentSuccess != null) {
-        val q = currentSuccess.quote
-        val tech = currentSuccess.technicals
-        val pred = currentSuccess.prediction
-        val currency = currencyFor(q.exchange, q.symbol)
         val aiForecast = (forecastState as? UiState.Success)?.data
-        val predictedUp = if (aiForecast != null) {
-            aiForecast.projectedTargetBase >= q.price
-        } else {
-            pred.isUp
-        }
-
-        Dialog(
-            onDismissRequest = { showFullChart = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            Surface(
-                color = ObsidianBg,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .statusBarsPadding()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${q.symbol} • ${q.exchange.ifBlank { "US" }}",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "$currency${fmt(q.price)} (${String.format(Locale.US, "%+.2f%%", q.changePct)})  •  SL $currency${fmt(tech.stopLossLevel)}",
-                                style = MonoNumericSmall,
-                                color = if (q.changePct >= 0.0) BullEmerald else BearCoral
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Surface(
-                                color = if (predictedUp) BullEmeraldDim else BearCoralDim,
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Text(
-                                    text = if (predictedUp) "PREDICT: UP ▲" else "PREDICT: DOWN ▼",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (predictedUp) BullEmerald else BearCoral,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { showFullChart = false },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("close_full_chart_button")
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Close Full Chart")
-                            }
-                        }
-                    }
-
-                    TimeframeUseCaseSelector(
-                        selectedCategory = selectedCategory,
-                        selectedTimeframe = selectedTimeframe,
-                        onSelectCategory = { selectedCategory = it },
-                        onSelectTimeframe = { tf ->
-                            viewModel.selectTimeframe(tf)
-                        }
-                    )
-
-                    PriceCandlestickChart(
-                        bars = currentSuccess.bars,
-                        technicals = tech,
-                        currencySymbol = currency,
-                        timeframe = currentSuccess.timeframe,
-                        predictedUp = predictedUp,
-                        showBollinger = showBollinger,
-                        showVwap = showVwap,
-                        showSupertrend = showSupertrend,
-                        showFibonacci = showFibonacci,
-                        showTrendlines = showTrendlines,
-                        showAutoPatterns = showAutoPatterns,
-                        showIchimoku = showIchimoku,
-                        showVolumeProfile = showVolumeProfile,
-                        showSmartMoney = showSmartMoney,
-                        showBuySellMarkers = showBuySellMarkers,
-                        showTradeLevels = true,
-                        isLiveStreaming = isLiveStreaming,
-                        lastUpdatedMs = lastUpdatedMs,
-                        onToggleLiveStreaming = { viewModel.toggleLiveChart() },
-                        onManualRefresh = { viewModel.loadStockIntelligence(forceRefresh = true) },
-                        selectedIndex = selectedChartBarIdx,
-                        onSelectedIndexChange = { selectedChartBarIdx = it },
-                        onViewportChanged = { start, count ->
-                            chartVisibleStart = start
-                            chartVisibleCount = count
-                        },
-                        chartHeight = 360.dp
-                    )
-
-                    ChartOverlaySelectorRows(
-                        showBuySellMarkers = showBuySellMarkers,
-                        onToggleBuySell = { showBuySellMarkers = !showBuySellMarkers },
-                        showTrendlines = showTrendlines,
-                        onToggleTrendlines = { showTrendlines = !showTrendlines },
-                        showAutoPatterns = showAutoPatterns,
-                        onToggleAutoPatterns = { showAutoPatterns = !showAutoPatterns },
-                        showSupertrend = showSupertrend,
-                        onToggleSupertrend = { showSupertrend = !showSupertrend },
-                        showVwap = showVwap,
-                        onToggleVwap = { showVwap = !showVwap },
-                        showBollinger = showBollinger,
-                        onToggleBollinger = { showBollinger = !showBollinger },
-                        showFibonacci = showFibonacci,
-                        onToggleFibonacci = { showFibonacci = !showFibonacci },
-                        showVolumeProfile = showVolumeProfile,
-                        onToggleVolumeProfile = { showVolumeProfile = !showVolumeProfile },
-                        showIchimoku = showIchimoku,
-                        onToggleIchimoku = { showIchimoku = !showIchimoku },
-                        showSmartMoney = showSmartMoney,
-                        onToggleSmartMoney = { showSmartMoney = !showSmartMoney },
-                        selectedOscillator = selectedOscillator,
-                        onSelectOscillator = { selectedOscillator = it }
-                    )
-
-                    OscillatorSubChart(
-                        technicals = tech,
-                        oscillatorType = selectedOscillator,
-                        hasForecastGap = true,
-                        visibleStartIndex = chartVisibleStart,
-                        visibleCount = chartVisibleCount,
-                        selectedIndex = selectedChartBarIdx
-                    )
-
-                    // Buy/Sell timing & Stop-Loss strip inside Full Chart
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(TerminalSurface)
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "WHEN TO BUY: ${pred.whenToBuy}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = BullEmerald
-                        )
-                        Text(
-                            text = "WHEN TO SELL: ${pred.whenToSell}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = RiskAmber
-                        )
-                    }
-                }
-            }
-        }
+        val watchlistItems = (watchlistUi as? UiState.Success)?.data.orEmpty()
+        FullScreenTradingViewTerminal(
+            bundle = currentSuccess,
+            selectedTimeframe = selectedTimeframe,
+            aiForecast = aiForecast,
+            isAiLoading = forecastState is UiState.Loading,
+            riskProfile = riskProfile,
+            watchlist = watchlistItems,
+            isLiveStreaming = isLiveStreaming,
+            lastUpdatedMs = lastUpdatedMs,
+            showBuySellMarkers = showBuySellMarkers,
+            onToggleBuySellMarkers = { showBuySellMarkers = !showBuySellMarkers },
+            showTrendlines = showTrendlines,
+            onToggleTrendlines = { showTrendlines = !showTrendlines },
+            showAutoPatterns = showAutoPatterns,
+            onToggleAutoPatterns = { showAutoPatterns = !showAutoPatterns },
+            showFibonacci = showFibonacci,
+            onToggleFibonacci = { showFibonacci = !showFibonacci },
+            showSupertrend = showSupertrend,
+            onToggleSupertrend = { showSupertrend = !showSupertrend },
+            showVwap = showVwap,
+            onToggleVwap = { showVwap = !showVwap },
+            showBollinger = showBollinger,
+            onToggleBollinger = { showBollinger = !showBollinger },
+            showVolumeProfile = showVolumeProfile,
+            onToggleVolumeProfile = { showVolumeProfile = !showVolumeProfile },
+            showIchimoku = showIchimoku,
+            onToggleIchimoku = { showIchimoku = !showIchimoku },
+            showSmartMoney = showSmartMoney,
+            onToggleSmartMoney = { showSmartMoney = !showSmartMoney },
+            selectedOscillator = selectedOscillator,
+            onSelectOscillator = { selectedOscillator = it },
+            selectedChartBarIdx = selectedChartBarIdx,
+            onSelectedChartBarIdxChange = { selectedChartBarIdx = it },
+            chartVisibleStart = chartVisibleStart,
+            chartVisibleCount = chartVisibleCount,
+            onViewportChanged = { start, count ->
+                chartVisibleStart = start
+                chartVisibleCount = count
+            },
+            onSelectTimeframe = { tf -> viewModel.selectTimeframe(tf) },
+            onSelectSymbol = { sym, exch -> viewModel.selectStock(sym, exch, selectedTimeframe) },
+            onToggleLiveStreaming = { viewModel.toggleLiveChart() },
+            onManualRefresh = { viewModel.loadStockIntelligence(forceRefresh = true) },
+            onRunAiVerify = { viewModel.runAiForecast() },
+            onOpenAlertDialog = { prefillPrice ->
+                customPrefillAlertStop = prefillPrice ?: currentSuccess.technicals.stopLossLevel
+                showAlertDialog = true
+            },
+            onQuickCreateAlert = { sym, type, threshold, notes ->
+                viewModel.addRiskAlert(sym, type, threshold, notes)
+                AlertMonitorScheduler.runImmediateCheck(context, forceNotify = false)
+            },
+            onAddTrackedPosition = { sym, exch, company, shares, entry, stopLoss, target, riskPct ->
+                viewModel.addPosition(
+                    symbol = sym,
+                    exchange = exch,
+                    companyName = company,
+                    shares = shares,
+                    avgEntryPrice = entry,
+                    stopLossPrice = stopLoss,
+                    takeProfitPrice = target,
+                    maxRiskPercent = riskPct,
+                    notes = "Added from Full-Screen TradingView Terminal"
+                )
+            },
+            onDismiss = { showFullChart = false }
+        )
     }
 
     if (showAlertDialog) {
@@ -838,9 +769,9 @@ private fun DirectionPredictionCard(
                     onClick = onExpandChart,
                     modifier = Modifier.testTag("expand_chart_text_button")
                 ) {
-                    Icon(Icons.Filled.OpenInFull, contentDescription = null, tint = AiCyan, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Fullscreen, contentDescription = null, tint = AiCyan, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(4.dp))
-                    Text("Open Full Chart", color = AiCyan)
+                    Text("Expand Full Chart", color = AiCyan)
                 }
             }
 
@@ -1438,4 +1369,4 @@ private fun ChartOverlaySelectorRows(
     }
 }
 
-private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
+private fun fmt(v: Double): String = formatAssetNumber(v)

@@ -1,13 +1,19 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.model.AssetClass
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.IntradayScanSetup
 import com.example.data.model.OhlcvBar
+import com.example.data.model.RealtimeTickUpdate
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.SymbolSearchResult
 import com.example.data.model.TechnicalAnalysisResult
 import com.example.data.model.TradingViewQuote
+import com.example.data.model.detectAssetClass
+import com.example.data.model.isIndianSymbol
+import com.example.data.model.resolveCurrencySymbol
+import com.example.data.model.toCanonicalTvTicker
 import com.example.quant.BenchmarkSnapshot
 import com.example.quant.IntradayScannerEngine
 import com.example.quant.PredictionEngine
@@ -17,6 +23,7 @@ import com.example.quant.TechnicalIndicatorEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
@@ -31,25 +38,24 @@ data class StockIntelligenceBundle(
     val timeframe: ChartTimeframe
 )
 
-fun isIndianStock(exchange: String, symbol: String = ""): Boolean {
-    val ex = exchange.trim().uppercase()
-    val sym = symbol.trim().uppercase()
-    return ex == "NSE" || ex == "BSE" || ex == "NSI" || ex == "BOM" || sym.endsWith(".NS") || sym.endsWith(".BO")
-}
+fun isIndianStock(exchange: String, symbol: String = ""): Boolean =
+    isIndianSymbol(exchange, symbol)
 
 fun currencyFor(exchange: String, symbol: String = ""): String =
-    if (isIndianStock(exchange, symbol)) "₹" else "$"
+    resolveCurrencySymbol(exchange, symbol)
 
 class MarketDataRepository {
 
     private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
+        .pingInterval(20, TimeUnit.SECONDS)
         .build()
 
     private val tradingViewApi = TradingViewApiService(httpClient)
     private val yahooApi = YahooFinanceApiService(httpClient)
+    private val realtimeStream = RealtimeMarketStreamService(httpClient)
 
     private val quoteCache = ConcurrentHashMap<String, TradingViewQuote>()
     private val chartCache = ConcurrentHashMap<String, Pair<Long, HistoricalChartPayload>>()
@@ -61,35 +67,67 @@ class MarketDataRepository {
     ): List<TradingViewQuote> =
         withContext(Dispatchers.IO) {
             val usDeferred = async {
-                try {
-                    tradingViewApi.fetchTopMarketLeaders(16)
-                } catch (e: Exception) {
-                    Log.w(TAG, "US leaders scan fallback: ${e.message}")
-                    emptyList()
-                }
+                runCatching { tradingViewApi.fetchTopMarketLeaders(14) }
+                    .onFailure { Log.w(TAG, "US leaders scan fallback: ${it.message}") }
+                    .getOrDefault(emptyList())
             }
             val indiaDeferred = async {
-                try {
-                    tradingViewApi.fetchIndiaMarketLeaders(16)
-                } catch (e: Exception) {
-                    Log.w(TAG, "India NSE leaders scan fallback: ${e.message}")
-                    emptyList()
-                }
+                runCatching { tradingViewApi.fetchIndiaMarketLeaders(14) }
+                    .onFailure { Log.w(TAG, "India NSE leaders scan fallback: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            val cryptoDeferred = async {
+                runCatching { tradingViewApi.fetchCryptoLeaders() }
+                    .onFailure { Log.w(TAG, "Crypto scan fallback: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            val forexDeferred = async {
+                runCatching { tradingViewApi.fetchForexLeaders() }
+                    .onFailure { Log.w(TAG, "Forex scan fallback: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            val commodityDeferred = async {
+                runCatching { tradingViewApi.fetchCommodityLeaders() }
+                    .onFailure { Log.w(TAG, "Commodities scan fallback: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            val futuresDeferred = async {
+                runCatching { tradingViewApi.fetchFuturesLeaders() }
+                    .onFailure { Log.w(TAG, "Futures scan fallback: ${it.message}") }
+                    .getOrDefault(emptyList())
+            }
+            val indicesDeferred = async {
+                runCatching { tradingViewApi.fetchIndicesLeaders() }
+                    .onFailure { Log.w(TAG, "Indices scan fallback: ${it.message}") }
+                    .getOrDefault(emptyList())
             }
 
             val usLeaders = usDeferred.await()
             val indiaLeaders = indiaDeferred.await()
+            val cryptoLeaders = cryptoDeferred.await()
+            val forexLeaders = forexDeferred.await()
+            val commodityLeaders = commodityDeferred.await()
+            val futuresLeaders = futuresDeferred.await()
+            val indicesLeaders = indicesDeferred.await()
+
+            val allLeaders = indiaLeaders + usLeaders + cryptoLeaders + forexLeaders +
+                commodityLeaders + futuresLeaders + indicesLeaders
 
             val defaultCore = listOf(
                 "NVDA", "AAPL", "MSFT", "TSLA", "SPY",
-                "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK", "SBIN", "TATAMOTORS"
+                "RELIANCE", "TCS", "HDFCBANK", "INFY", "ICICIBANK",
+                "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "FX:EURUSD", "FX_IDC:USDINR",
+                "OANDA:XAUUSD", "TVC:USOIL", "CME_MINI:ES1!", "COMEX:GC1!", "NSE:NIFTY"
             )
-            val existingLeaders = (usLeaders + indiaLeaders).map { "${it.symbol.uppercase()}_${it.exchange.uppercase()}" }.toSet()
-            val existingBare = (usLeaders + indiaLeaders).map { it.symbol.uppercase() }.toSet()
+            val existingLeaders = allLeaders.map { "${it.symbol.uppercase()}_${it.exchange.uppercase()}" }.toSet()
+            val existingBare = allLeaders.map { it.symbol.uppercase() }.toSet()
             val requested = (defaultCore + extraSymbols).map { it.trim().uppercase() }.distinct()
             val missingSymbols = requested.filter { sym ->
-                val bare = sym.removeSuffix(".NS").removeSuffix(".BO")
-                val prefEx = preferredExchanges[sym].orEmpty().ifBlank { preferredExchanges[bare].orEmpty() }.uppercase()
+                val bare = sym.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
+                val prefEx = (if (sym.contains(':')) sym.substringBefore(':') else "")
+                    .ifBlank { preferredExchanges[sym].orEmpty() }
+                    .ifBlank { preferredExchanges[bare].orEmpty() }
+                    .uppercase()
                 if (prefEx.isNotBlank()) "${bare}_$prefEx" !in existingLeaders else bare !in existingBare
             }
 
@@ -102,11 +140,13 @@ class MarketDataRepository {
                 }
             } else emptyList()
 
-            val extraSet = extraSymbols.map { it.uppercase() }.toSet()
-            val combined = (extraQuotes + indiaLeaders + usLeaders)
-                .distinctBy { "${it.exchange}:${it.symbol}" }
+            val extraSet = extraSymbols.map { it.uppercase().substringAfter(':') }.toSet()
+            val combined = (extraQuotes + allLeaders)
+                .distinctBy { "${it.exchange.uppercase()}:${it.symbol.uppercase()}" }
                 .sortedWith(
                     compareByDescending<TradingViewQuote> { it.symbol.uppercase() in extraSet }
+                        .thenBy { it.assetClass.ordinal }
+                        .thenByDescending { kotlin.math.abs(it.tvRecommendAll) }
                         .thenByDescending { it.volume }
                 )
 
@@ -150,8 +190,11 @@ class MarketDataRepository {
             }
 
             for (sym in clean) {
-                val baseKey = sym.removeSuffix(".NS").removeSuffix(".BO")
-                val prefEx = preferredExchanges[sym].orEmpty().ifBlank { preferredExchanges[baseKey].orEmpty() }.uppercase()
+                val baseKey = sym.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
+                val prefEx = preferredExchanges[sym].orEmpty()
+                    .ifBlank { preferredExchanges[baseKey].orEmpty() }
+                    .ifBlank { if (sym.contains(':')) sym.substringBefore(':') else "" }
+                    .uppercase()
                 if (sym !in resultMap && baseKey !in resultMap) {
                     val cached = (if (prefEx.isNotBlank()) {
                         quoteCache["${baseKey}_$prefEx"] ?: quoteCache["${sym}_$prefEx"]
@@ -163,7 +206,7 @@ class MarketDataRepository {
                         resultMap[sym] = cached
                     } else {
                         try {
-                            val chart = yahooApi.fetchHistoricalChart(sym, prefEx, ChartTimeframe.M1)
+                            val chart = fetchBestChartPayload(sym, prefEx, ChartTimeframe.M1)
                             val q = yahooApi.fallbackQuoteFromChart(chart)
                             resultMap[sym] = q
                             quoteCache[sym] = q
@@ -171,7 +214,7 @@ class MarketDataRepository {
                                 quoteCache["${baseKey}_${q.exchange.uppercase()}"] = q
                             }
                         } catch (e: Exception) {
-                            Log.w(TAG, "Yahoo quote fallback failed for $sym: ${e.message}")
+                            Log.w(TAG, "Chart quote fallback failed for $sym: ${e.message}")
                         }
                     }
                 } else if (sym !in resultMap && baseKey in resultMap) {
@@ -181,9 +224,41 @@ class MarketDataRepository {
             resultMap
         }
 
-    suspend fun searchStocks(query: String): List<SymbolSearchResult> {
+    suspend fun searchStocks(
+        query: String,
+        assetFilter: AssetClass? = null
+    ): List<SymbolSearchResult> {
         if (query.trim().isEmpty()) return emptyList()
-        return tradingViewApi.searchSymbols(query)
+        return tradingViewApi.searchSymbols(query, assetFilter)
+    }
+
+    private suspend fun fetchBestChartPayload(
+        symbol: String,
+        exchange: String,
+        timeframe: ChartTimeframe
+    ): HistoricalChartPayload {
+        val assetClass = detectAssetClass(symbol, exchange)
+        val canonicalTv = toCanonicalTvTicker(symbol, exchange, assetClass)
+
+        if (assetClass == AssetClass.CRYPTO) {
+            realtimeStream.fetchBinanceHistorical(symbol, exchange, timeframe)?.let { return it }
+            realtimeStream.fetchTradingViewHistorical(canonicalTv, symbol, exchange, timeframe)?.let { return it }
+            return yahooApi.fetchHistoricalChart(symbol, exchange, timeframe)
+        }
+
+        if (assetClass == AssetClass.FUTURES || assetClass == AssetClass.COMMODITIES || assetClass == AssetClass.FOREX) {
+            realtimeStream.fetchTradingViewHistorical(canonicalTv, symbol, exchange, timeframe, timeoutMs = 3_400L)
+                ?.let { return it }
+            return yahooApi.fetchHistoricalChart(symbol, exchange, timeframe)
+        }
+
+        // Equities & Indices: Yahoo Finance REST is ~150ms, fall back to TradingView WebSocket if unavailable
+        return try {
+            yahooApi.fetchHistoricalChart(symbol, exchange, timeframe)
+        } catch (yahooErr: Exception) {
+            realtimeStream.fetchTradingViewHistorical(canonicalTv, symbol, exchange, timeframe, timeoutMs = 4_000L)
+                ?: throw yahooErr
+        }
     }
 
     suspend fun loadStockIntelligence(
@@ -192,38 +267,40 @@ class MarketDataRepository {
         timeframe: ChartTimeframe = ChartTimeframe.M3,
         forceRefresh: Boolean = false
     ): StockIntelligenceBundle = withContext(Dispatchers.Default) {
-        val cleanSymbol = symbol.trim().uppercase()
-        val cacheKey = "${cleanSymbol}_${exchange}_${timeframe.label}"
+        val rawSym = symbol.trim().uppercase()
+        val parsedEx = if (rawSym.contains(':') && exchange.isBlank()) rawSym.substringBefore(':') else exchange.trim().uppercase()
+        val cleanSymbol = rawSym.substringAfter(':')
+        val cacheKey = "${cleanSymbol}_${parsedEx}_${timeframe.label}"
         val now = System.currentTimeMillis()
 
-        val chartTtlMs = if (timeframe.isIntraday) 4_000L else 60_000L
-        val chartPayload = (
+        val chartTtlMs = if (timeframe.isIntraday) 2_500L else 45_000L
+        val rawChartPayload = (
             if (!forceRefresh) {
                 chartCache[cacheKey]?.takeIf { now - it.first < chartTtlMs }?.second
             } else null
-        ) ?: yahooApi.fetchHistoricalChart(cleanSymbol, exchange, timeframe).also {
+        ) ?: fetchBestChartPayload(cleanSymbol, parsedEx, timeframe).also {
             chartCache[cacheKey] = now to it
         }
 
-        val analysisBars = if (chartPayload.bars.size < 60 && timeframe.isIntraday) {
-            val dailyKey = "${cleanSymbol}_${exchange}_1Y_AUX"
+        val analysisBars = if (rawChartPayload.bars.size < 60 && timeframe.isIntraday) {
+            val dailyKey = "${cleanSymbol}_${parsedEx}_1Y_AUX"
             val aux = chartCache[dailyKey]?.takeIf { now - it.first < 180_000L }?.second
                 ?: try {
-                    yahooApi.fetchHistoricalChart(cleanSymbol, exchange, ChartTimeframe.Y1).also {
+                    fetchBestChartPayload(cleanSymbol, parsedEx, ChartTimeframe.Y1).also {
                         chartCache[dailyKey] = now to it
                     }
                 } catch (_: Exception) {
-                    chartPayload
+                    rawChartPayload
                 }
             aux.bars
         } else {
-            chartPayload.bars
+            rawChartPayload.bars
         }
 
         val lookupSym = cleanSymbol.removeSuffix(".NS").removeSuffix(".BO")
         val targetEx = when {
-            exchange.isNotBlank() -> exchange.trim().uppercase()
-            chartPayload.exchangeName.isNotBlank() -> chartPayload.exchangeName.trim().uppercase()
+            parsedEx.isNotBlank() -> parsedEx
+            rawChartPayload.exchangeName.isNotBlank() -> rawChartPayload.exchangeName.trim().uppercase()
             cleanSymbol.endsWith(".NS") -> "NSE"
             cleanSymbol.endsWith(".BO") -> "BSE"
             else -> quoteCache[cleanSymbol]?.exchange?.trim()?.uppercase().orEmpty()
@@ -238,8 +315,9 @@ class MarketDataRepository {
         } else null
 
         val rawTvQuote = try {
+            val queryTarget = if (targetEx.isNotBlank()) toCanonicalTvTicker(lookupSym, targetEx) else lookupSym
             val prefMap = if (targetEx.isNotBlank()) mapOf(lookupSym to targetEx) else emptyMap()
-            val fetched = tradingViewApi.fetchQuotes(listOf(lookupSym), prefMap)
+            val fetched = tradingViewApi.fetchQuotes(listOf(queryTarget, lookupSym).distinct(), prefMap)
             fetched.firstOrNull {
                 it.symbol.equals(lookupSym, ignoreCase = true) &&
                     (targetEx.isBlank() || it.exchange.equals(targetEx, ignoreCase = true))
@@ -249,35 +327,163 @@ class MarketDataRepository {
                         (targetEx.isBlank() || isIndianStock(it.exchange, it.symbol) == isIndianStock(targetEx, cleanSymbol))
                 }
                 ?: scopedCached
-                ?: yahooApi.fallbackQuoteFromChart(chartPayload)
+                ?: yahooApi.fallbackQuoteFromChart(rawChartPayload)
         } catch (_: Exception) {
-            scopedCached ?: yahooApi.fallbackQuoteFromChart(chartPayload)
+            scopedCached ?: yahooApi.fallbackQuoteFromChart(rawChartPayload)
         }
 
-        val chartRefPrice = chartPayload.regularMarketPrice.takeIf { it > 0.0 } ?: chartPayload.bars.last().close
+        val chartRefPrice = rawChartPayload.regularMarketPrice.takeIf { it > 0.0 } ?: rawChartPayload.bars.last().close
         val priceDivergence = if (chartRefPrice > 0.0 && rawTvQuote.price > 0.0) {
             kotlin.math.abs(rawTvQuote.price - chartRefPrice) / chartRefPrice
         } else 0.0
         val tvQuote = (if (priceDivergence > 0.25) {
-            yahooApi.fallbackQuoteFromChart(chartPayload)
+            yahooApi.fallbackQuoteFromChart(rawChartPayload)
         } else {
             rawTvQuote
-        }).also {
+        }).let { q ->
+            val ac = detectAssetClass(cleanSymbol, q.exchange.ifBlank { targetEx }, sector = q.sector)
+            val ticker = q.tvTicker.ifBlank { toCanonicalTvTicker(cleanSymbol, q.exchange.ifBlank { targetEx }, ac) }
+            q.copy(assetClass = ac, tvTicker = ticker)
+        }.also {
             quoteCache[cleanSymbol] = it
             if (it.exchange.isNotBlank()) {
                 quoteCache["${lookupSym}_${it.exchange.uppercase()}"] = it
             }
         }
 
+        // Sync active intraday bar's close/high/low with live TradingView quote when newer
+        val syncedBars = if (timeframe.isIntraday && rawChartPayload.bars.isNotEmpty() && tvQuote.price > 0.0) {
+            val lastBar = rawChartPayload.bars.last()
+            val relDiff = kotlin.math.abs(tvQuote.price - lastBar.close) / lastBar.close.coerceAtLeast(1e-7)
+            if (relDiff in 1e-6..0.05) {
+                rawChartPayload.bars.dropLast(1) + lastBar.copy(
+                    close = tvQuote.price,
+                    high = maxOf(lastBar.high, tvQuote.price),
+                    low = minOf(lastBar.low, tvQuote.price)
+                )
+            } else rawChartPayload.bars
+        } else rawChartPayload.bars
+
+        computeBundle(
+            cleanSymbol = cleanSymbol,
+            targetEx = tvQuote.exchange.ifBlank { targetEx },
+            tvQuote = tvQuote,
+            chartBars = syncedBars,
+            analysisBars = analysisBars,
+            timeframe = timeframe
+        )
+    }
+
+    suspend fun recomputeAnalyticsForBars(
+        bundle: StockIntelligenceBundle
+    ): StockIntelligenceBundle = withContext(Dispatchers.Default) {
+        val q = bundle.quote
+        val curr = currencyFor(q.exchange, q.symbol)
+        val tech = TechnicalIndicatorEngine.analyze(
+            symbol = q.symbol,
+            bars = bundle.bars,
+            tvQuote = q,
+            currencySymbol = curr,
+            isIntraday = bundle.timeframe.isIntraday
+        )
+        val rl = RlTradingAgent.evaluatePolicy(
+            symbol = q.symbol,
+            bars = bundle.bars,
+            analysis = tech
+        )
+        val benchmark = runCatching { fetchBenchmarkSnapshot(q.assetClass, q.exchange, q.symbol) }.getOrNull()
+        val pred = PredictionEngine.predict(
+            symbol = q.symbol,
+            bars = bundle.bars,
+            tech = tech,
+            rl = rl,
+            quote = q,
+            currencySymbol = curr,
+            benchmark = benchmark
+        )
+        bundle.copy(technicals = tech, rlPolicy = rl, prediction = pred)
+    }
+
+    fun observeRealtimeTicks(
+        symbol: String,
+        exchange: String,
+        tvTicker: String,
+        timeframe: ChartTimeframe
+    ): Flow<RealtimeTickUpdate> {
+        val assetClass = detectAssetClass(symbol, exchange)
+        val resolvedTicker = tvTicker.ifBlank { toCanonicalTvTicker(symbol, exchange, assetClass) }
+        return realtimeStream.observeRealtimeTicks(
+            symbol = symbol.substringAfter(':'),
+            exchange = exchange,
+            tvTicker = resolvedTicker,
+            timeframe = timeframe
+        ) { sym, ex ->
+            // Lightweight quote-only micro-poll fallback (zero heavy quant computation)
+            val clean = sym.trim().uppercase().substringAfter(':')
+            val prefEx = ex.trim().uppercase()
+            val lookupTarget = if (prefEx.isNotBlank()) toCanonicalTvTicker(clean, prefEx, assetClass) else clean
+            val tvList = runCatching {
+                tradingViewApi.fetchQuotes(
+                    listOf(lookupTarget, clean).distinct(),
+                    if (prefEx.isNotBlank()) mapOf(clean to prefEx) else emptyMap()
+                )
+            }.getOrDefault(emptyList())
+            val q = tvList.firstOrNull {
+                it.symbol.equals(clean, ignoreCase = true) && (prefEx.isBlank() || it.exchange.equals(prefEx, ignoreCase = true))
+            } ?: tvList.firstOrNull()
+            if (q != null && q.price > 0.0) {
+                quoteCache[clean] = q
+                RealtimeTickUpdate(
+                    symbol = clean,
+                    exchange = q.exchange.ifBlank { prefEx },
+                    tvTicker = q.tvTicker.ifBlank { resolvedTicker },
+                    price = q.price,
+                    changePct = q.changePct,
+                    bar = null,
+                    volume = q.volume,
+                    timestampMs = System.currentTimeMillis(),
+                    source = "TV-POLL"
+                )
+            } else {
+                val payload = runCatching { fetchBestChartPayload(clean, prefEx, timeframe) }.getOrNull()
+                val last = payload?.bars?.lastOrNull()
+                if (payload != null && payload.regularMarketPrice > 0.0) {
+                    val chg = if (payload.previousClose > 0.0) {
+                        ((payload.regularMarketPrice - payload.previousClose) / payload.previousClose) * 100.0
+                    } else null
+                    RealtimeTickUpdate(
+                        symbol = clean,
+                        exchange = payload.exchangeName.ifBlank { prefEx },
+                        tvTicker = resolvedTicker,
+                        price = payload.regularMarketPrice,
+                        changePct = chg,
+                        bar = last,
+                        volume = last?.volume,
+                        timestampMs = System.currentTimeMillis(),
+                        source = "CHART-POLL"
+                    )
+                } else null
+            }
+        }
+    }
+
+    private suspend fun computeBundle(
+        cleanSymbol: String,
+        targetEx: String,
+        tvQuote: TradingViewQuote,
+        chartBars: List<OhlcvBar>,
+        analysisBars: List<OhlcvBar>,
+        timeframe: ChartTimeframe
+    ): StockIntelligenceBundle {
         val curr = currencyFor(tvQuote.exchange.ifBlank { targetEx }, cleanSymbol)
         val chartTechnicals = TechnicalIndicatorEngine.analyze(
             symbol = cleanSymbol,
-            bars = chartPayload.bars,
+            bars = chartBars,
             tvQuote = tvQuote,
             currencySymbol = curr,
             isIntraday = timeframe.isIntraday
         )
-        val deepTechnicals = if (analysisBars !== chartPayload.bars) {
+        val deepTechnicals = if (analysisBars !== chartBars) {
             TechnicalIndicatorEngine.analyze(
                 symbol = cleanSymbol,
                 bars = analysisBars,
@@ -289,7 +495,7 @@ class MarketDataRepository {
             chartTechnicals
         }
 
-        val keepChartLevels = chartPayload.bars.size >= 15
+        val keepChartLevels = chartBars.size >= 15
         val mergedTechnicals = if (deepTechnicals === chartTechnicals) {
             chartTechnicals
         } else {
@@ -327,7 +533,7 @@ class MarketDataRepository {
         }
 
         val benchmarkSnapshot = try {
-            fetchBenchmarkSnapshot(isIndia = isIndianStock(tvQuote.exchange.ifBlank { targetEx }, cleanSymbol))
+            fetchBenchmarkSnapshot(tvQuote.assetClass, targetEx, cleanSymbol)
         } catch (_: Exception) {
             null
         }
@@ -348,9 +554,9 @@ class MarketDataRepository {
             benchmark = benchmarkSnapshot
         )
 
-        StockIntelligenceBundle(
+        return StockIntelligenceBundle(
             quote = tvQuote,
-            bars = chartPayload.bars,
+            bars = chartBars,
             technicals = mergedTechnicals,
             rlPolicy = rlPolicy,
             prediction = prediction,
@@ -358,18 +564,37 @@ class MarketDataRepository {
         )
     }
 
-    private suspend fun fetchBenchmarkSnapshot(isIndia: Boolean): BenchmarkSnapshot? = withContext(Dispatchers.IO) {
-        val key = if (isIndia) "INDIA" else "US"
+    private suspend fun fetchBenchmarkSnapshot(
+        assetClass: AssetClass,
+        exchange: String,
+        symbol: String
+    ): BenchmarkSnapshot? = withContext(Dispatchers.IO) {
+        val isIndia = isIndianStock(exchange, symbol)
+        val key = when {
+            assetClass == AssetClass.CRYPTO -> "CRYPTO_BTC"
+            assetClass == AssetClass.FOREX -> "FX_DXY"
+            assetClass == AssetClass.COMMODITIES -> "CMDTY_DXY"
+            isIndia -> "INDIA"
+            else -> "US"
+        }
         val now = System.currentTimeMillis()
         benchmarkCache[key]?.takeIf { now - it.first < 120_000L }?.let { return@withContext it.second }
 
-        val benchSym = if (isIndia) "^NSEI" else "^GSPC"
-        val vixSym = if (isIndia) "^INDIAVIX" else "^VIX"
+        val benchSym = when (key) {
+            "CRYPTO_BTC" -> "BTC-USD"
+            "FX_DXY", "CMDTY_DXY" -> "DXY"
+            "INDIA" -> "^NSEI"
+            else -> "^GSPC"
+        }
+        val vixSym = when {
+            isIndia -> "^INDIAVIX"
+            else -> "^VIX"
+        }
 
         coroutineScope {
             val benchDef = async {
                 try {
-                    yahooApi.fetchHistoricalChart(benchSym, "", ChartTimeframe.M3)
+                    fetchBestChartPayload(benchSym, "", ChartTimeframe.M3)
                 } catch (_: Exception) {
                     null
                 }
@@ -413,30 +638,29 @@ class MarketDataRepository {
         forceRefresh: Boolean = true
     ): List<IntradayScanSetup> = withContext(Dispatchers.IO) {
         val defaultUniverse = listOf(
+            "BTCUSDT" to "BINANCE",
+            "XAUUSD" to "OANDA",
+            "EURUSD" to "FX",
+            "ES1!" to "CME_MINI",
             "RELIANCE" to "NSE",
             "TCS" to "NSE",
-            "HDFCBANK" to "NSE",
-            "INFY" to "NSE",
-            "ICICIBANK" to "NSE",
             "NVDA" to "NASDAQ",
-            "AAPL" to "NASDAQ",
-            "MSFT" to "NASDAQ",
             "TSLA" to "NASDAQ",
-            "SPY" to "AMEX"
+            "CL1!" to "NYMEX",
+            "NIFTY" to "NSE"
         )
         val targets = (symbols + defaultUniverse)
             .map { it.first.trim().uppercase() to it.second.trim().uppercase() }
             .filter { it.first.isNotBlank() }
-            .distinctBy { it.first.removeSuffix(".NS").removeSuffix(".BO") }
+            .distinctBy { it.first.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO") }
             .take(10)
 
         val scanTf = if (timeframe.isIntraday) timeframe else ChartTimeframe.MIN5
         val now = System.currentTimeMillis()
         val quotesBySym = quotesMap.toMutableMap()
 
-        // Ensure fresh quotes for targets lacking them
         val needQuoteSyms = targets.map { it.first }.filter { sym ->
-            val bare = sym.removeSuffix(".NS").removeSuffix(".BO")
+            val bare = sym.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
             bare !in quotesBySym && sym !in quotesBySym
         }
         if (needQuoteSyms.isNotEmpty()) {
@@ -451,21 +675,21 @@ class MarketDataRepository {
             targets.map { (sym, ex) ->
                 async {
                     try {
-                        val bare = sym.removeSuffix(".NS").removeSuffix(".BO")
+                        val bare = sym.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
                         val quote = quotesBySym[sym] ?: quotesBySym[bare] ?: quoteCache[sym] ?: quoteCache[bare]
                         val resolvedEx = ex.ifBlank { quote?.exchange.orEmpty() }
                         val cacheKey = "${sym}_${resolvedEx}_${scanTf.label}"
                         val payload = if (!forceRefresh) {
-                            chartCache[cacheKey]?.takeIf { now - it.first < 4_000L }?.second
+                            chartCache[cacheKey]?.takeIf { now - it.first < 2_500L }?.second
                         } else {
                             null
-                        } ?: yahooApi.fetchHistoricalChart(sym, resolvedEx, scanTf).also {
+                        } ?: fetchBestChartPayload(sym, resolvedEx, scanTf).also {
                             chartCache[cacheKey] = now to it
                         }
                         IntradayScannerEngine.evaluateTicker(
-                            symbol = sym,
+                            symbol = bare,
                             exchange = resolvedEx.ifBlank { payload.exchangeName },
-                            companyName = quote?.companyName ?: sym,
+                            companyName = quote?.companyName ?: bare,
                             timeframe = scanTf,
                             bars = payload.bars,
                             quote = quote

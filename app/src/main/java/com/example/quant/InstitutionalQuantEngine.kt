@@ -56,7 +56,7 @@ object InstitutionalQuantEngine {
 
         val n = bars.size
         val last = bars.last()
-        val price = tech.currentPrice.coerceAtLeast(0.01)
+        val price = tech.currentPrice.coerceAtLeast(1e-7)
         val atr = tech.atr14.coerceAtLeast(price * 0.004)
         val atrPct = ((atr / price) * 100.0).coerceIn(0.15, 25.0)
 
@@ -158,7 +158,7 @@ object InstitutionalQuantEngine {
 
         // 8. Calibrated Triple-Barrier Probabilities
         val tpPrice = max(tech.takeProfit1, price + atr * tpMult)
-        val slPrice = min(tech.stopLossLevel, (price - atr * slMult).coerceAtLeast(0.01))
+        val slPrice = min(tech.stopLossLevel, (price - atr * slMult).coerceAtLeast(1e-7))
         val tripleBarrier = computeTripleBarrierSummary(
             samples = sampleRows,
             calibratedUpProb = stackResult.calibratedUpProbPct,
@@ -412,7 +412,7 @@ object InstitutionalQuantEngine {
         } else 0.0
 
         val bChg = benchmark.benchmarkChangePct.takeIf { it != 0.0 } ?: run {
-            val firstClose = bBars[max(0, bBars.size - 2)].close.coerceAtLeast(0.01)
+            val firstClose = bBars[max(0, bBars.size - 2)].close.coerceAtLeast(1e-7)
             ((bBars.last().close - firstClose) / firstClose) * 100.0
         }
 
@@ -474,7 +474,7 @@ object InstitutionalQuantEngine {
             (crossAsset.volatilityIndexChangePct ?: 0.0) >= 12.0
 
         val regime = when {
-            vixPanic || spreadRatio >= 2.35 || (tech.atr14 / tech.currentPrice.coerceAtLeast(0.01)) >= 0.048 ->
+            vixPanic || spreadRatio >= 2.35 || (tech.atr14 / tech.currentPrice.coerceAtLeast(1e-7)) >= 0.048 ->
                 MarketRegime.PANIC_STRESS
             tech.adx14 >= 22.0 && tech.supertrendBullish && netMoveAtr >= 1.2 ->
                 MarketRegime.BULL_TREND
@@ -523,12 +523,12 @@ object InstitutionalQuantEngine {
 
         val out = mutableListOf<LabeledSample>()
         for (t in startIdx..endIdx) {
-            val entry = bars[t].close.coerceAtLeast(0.01)
+            val entry = bars[t].close.coerceAtLeast(1e-7)
             val localAtr = ((bars.subList(max(0, t - 13), t + 1).maxOf { it.high } -
                 bars.subList(max(0, t - 13), t + 1).minOf { it.low }) / 4.2)
                 .coerceAtLeast(entry * 0.005)
             val upper = entry + localAtr * tpMult
-            val lower = (entry - localAtr * slMult).coerceAtLeast(0.01)
+            val lower = (entry - localAtr * slMult).coerceAtLeast(1e-7)
 
             var label = 0
             var rMultiple = (bars[t + horizon].close - entry) / (localAtr * slMult).coerceAtLeast(1e-4)

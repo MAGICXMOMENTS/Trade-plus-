@@ -12,6 +12,7 @@ import com.example.data.model.TechnicalAnalysisResult
 import com.example.data.model.TradingViewQuote
 import com.example.data.model.VolumeProfileBin
 import com.example.data.model.VolumeProfileResult
+import com.example.data.model.formatAssetNumber
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -302,7 +303,7 @@ object TechnicalIndicatorEngine {
             IndicatorSignalItem(
                 name = "Ichimoku Cloud (PRO)",
                 valueFormatted = if (lastSenA != null && lastSenB != null) {
-                    "$currencySymbol${String.format(Locale.US, "%.2f", (lastSenA + lastSenB) / 2.0)}"
+                    "$currencySymbol${formatAssetNumber((lastSenA + lastSenB) / 2.0)}"
                 } else "Warmup",
                 stance = when {
                     kumoBullish -> "Above Bullish Kumo"
@@ -320,7 +321,9 @@ object TechnicalIndicatorEngine {
         breakdown.add(
             IndicatorSignalItem(
                 name = "TTM Squeeze (PRO)",
-                valueFormatted = lastSqzMom?.let { String.format(Locale.US, "%+.2f", it) } ?: "0.00",
+                valueFormatted = lastSqzMom?.let {
+                    "${if (it >= 0) "+" else ""}${formatAssetNumber(it)}"
+                } ?: "0.00",
                 stance = when {
                     lastSqzOn == true -> "Volatility Squeeze Coiling"
                     lastSqzMom != null && lastSqzMom > 0 -> "Squeeze Fired Bullish"
@@ -341,9 +344,10 @@ object TechnicalIndicatorEngine {
         }
 
         // ATR-calibrated Entry Zone, Stop-Loss, and Take-Profit levels
-        val entryLow = (minOf(currentPrice, ema21) - 0.35 * atr14).coerceAtLeast(0.01)
+        val priceFloor = (currentPrice * 0.0001).coerceAtLeast(1e-7)
+        val entryLow = (minOf(currentPrice, ema21) - 0.35 * atr14).coerceAtLeast(priceFloor)
         val entryHigh = currentPrice + 0.15 * atr14
-        val atrStop = (currentPrice - 1.8 * atr14).coerceAtLeast(0.01)
+        val atrStop = (currentPrice - 1.8 * atr14).coerceAtLeast(priceFloor)
         val stopLoss = if (supertrendBullish && supertrend < currentPrice && supertrend > currentPrice * 0.85) {
             maxOf(atrStop, supertrend)
         } else {
@@ -351,8 +355,8 @@ object TechnicalIndicatorEngine {
         }
         val tp1 = currentPrice + 2.4 * atr14
         val tp2 = currentPrice + 4.2 * atr14
-        val riskPerShare = (currentPrice - stopLoss).coerceAtLeast(0.01)
-        val rewardPerShare = (tp1 - currentPrice).coerceAtLeast(0.01)
+        val riskPerShare = (currentPrice - stopLoss).coerceAtLeast(1e-7)
+        val rewardPerShare = (tp1 - currentPrice).coerceAtLeast(1e-7)
         val rrRatio = rewardPerShare / riskPerShare
 
         val tradeMarkers = detectChartTradeMarkers(
@@ -414,6 +418,8 @@ object TechnicalIndicatorEngine {
             fibLevels = fibLevels,
             ema21Series = ema21Series,
             ema50Series = ema50Series,
+            ema9Series = ema9Series,
+            sma200Series = sma200Series,
             bollingerUpperSeries = bbUpperSeries,
             bollingerLowerSeries = bbLowerSeries,
             vwapSeries = vwapSeries,
@@ -842,7 +848,7 @@ object TechnicalIndicatorEngine {
         val window = bars.takeLast(60)
         val swingHigh = window.maxOfOrNull { it.high } ?: (currentPrice * 1.08)
         val swingLow = window.minOfOrNull { it.low } ?: (currentPrice * 0.92)
-        val diff = (swingHigh - swingLow).coerceAtLeast(0.01)
+        val diff = (swingHigh - swingLow).coerceAtLeast(1e-7)
         return FibonacciLevels(
             swingHigh = swingHigh,
             swingLow = swingLow,
@@ -1071,8 +1077,9 @@ object TechnicalIndicatorEngine {
                 if (pickBuy) "Bullish Confluence" else "Bearish Confluence"
             }
 
+            val barFloor = (bar.close * 0.0001).coerceAtLeast(1e-7)
             val slPrice = if (pickBuy) {
-                val atrSl = (bar.close - 1.8 * atrLocal).coerceAtLeast(0.01)
+                val atrSl = (bar.close - 1.8 * atrLocal).coerceAtLeast(barFloor)
                 if (stVal != null && stCur == true && stVal < bar.close && stVal > bar.close * 0.85) {
                     max(atrSl, stVal)
                 } else atrSl
@@ -1085,7 +1092,7 @@ object TechnicalIndicatorEngine {
             val tpPrice = if (pickBuy) {
                 bar.close + 2.6 * atrLocal
             } else {
-                (bar.close - 2.6 * atrLocal).coerceAtLeast(0.01)
+                (bar.close - 2.6 * atrLocal).coerceAtLeast(barFloor)
             }
 
             if (bestFallback == null || chosenScore > bestFallback.score) {
@@ -1260,7 +1267,7 @@ object TechnicalIndicatorEngine {
         if (bars.size < 6) return emptyList()
         val zones = mutableListOf<SmartMoneyZone>()
         val lastIdx = bars.lastIndex
-        val fallbackAtr = ((bars.maxOf { it.high } - bars.minOf { it.low }) / 20.0).coerceAtLeast(0.01)
+        val fallbackAtr = ((bars.maxOf { it.high } - bars.minOf { it.low }) / 20.0).coerceAtLeast(1e-7)
 
         // 1. Fair Value Gaps (3-candle institutional imbalances)
         for (i in 2..lastIdx) {

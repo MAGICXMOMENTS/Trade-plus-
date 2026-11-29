@@ -1,9 +1,14 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.model.AssetClass
 import com.example.data.model.SymbolSearchResult
 import com.example.data.model.TradingViewQuote
+import com.example.data.model.detectAssetClass
+import com.example.data.model.toCanonicalTvTicker
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -39,7 +44,8 @@ class TradingViewApiService(private val client: OkHttpClient) {
         "ADX",
         "ATR",
         "price_52_week_high",
-        "price_52_week_low"
+        "price_52_week_low",
+        "type"
     )
 
     suspend fun fetchQuotes(
@@ -47,80 +53,114 @@ class TradingViewApiService(private val client: OkHttpClient) {
         preferredExchanges: Map<String, String> = emptyMap()
     ): List<TradingViewQuote> = withContext(Dispatchers.IO) {
         if (symbols.isEmpty()) return@withContext emptyList()
-        val cleanSymbols = symbols.map {
-            it.trim().uppercase().removeSuffix(".NS").removeSuffix(".BO")
+
+        val cleanEntries = symbols.map { raw ->
+            val trimmed = raw.trim().uppercase()
+            val exFromSym = if (trimmed.contains(':')) trimmed.substringBefore(':') else ""
+            val bare = trimmed.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
+            val prefEx = preferredExchanges[trimmed].orEmpty()
+                .ifBlank { preferredExchanges[bare].orEmpty() }
+                .ifBlank { exFromSym }
+                .uppercase()
+            Triple(trimmed, bare, prefEx)
+        }.distinctBy { "${it.third}:${it.second}" }
+
+        val exactTickers = cleanEntries.mapNotNull { (raw, bare, prefEx) ->
+            when {
+                raw.contains(':') -> raw
+                prefEx.isNotBlank() -> toCanonicalTvTicker(bare, prefEx)
+                else -> {
+                    val ac = detectAssetClass(bare, prefEx)
+                    if (ac != AssetClass.STOCKS) toCanonicalTvTicker(bare, prefEx, ac) else null
+                }
+            }
         }.distinct()
-        val normExchanges = preferredExchanges.entries.associate { (k, v) ->
-            k.trim().uppercase().removeSuffix(".NS").removeSuffix(".BO") to v.trim().uppercase()
-        }
+
         val collected = linkedMapOf<String, TradingViewQuote>()
 
-        for (region in listOf("america", "india", "global")) {
-            val remaining = cleanSymbols.filter { sym ->
-                if (sym in collected.keys) return@filter false
-                val prefEx = normExchanges[sym].orEmpty()
-                val wantsIndia = prefEx == "NSE" || prefEx == "BSE"
-                !(region == "america" && wantsIndia)
-            }
-            if (remaining.isEmpty()) continue
-
-            val payload = JSONObject().apply {
-                put("filter", JSONArray().apply {
-                    put(JSONObject().apply {
-                        put("left", "name")
-                        put("operation", "in_range")
-                        put("right", JSONArray(remaining))
-                    })
-                })
-                put("options", JSONObject().apply { put("lang", "en") })
-                put("columns", JSONArray(requestedColumns))
-                put("sort", JSONObject().apply {
-                    put("sortBy", "market_cap_basic")
-                    put("sortOrder", "desc")
-                })
-                put("range", JSONArray(listOf(0, remaining.size * 5)))
-            }
-
-            val request = Request.Builder()
-                .url("https://scanner.tradingview.com/$region/scan")
-                .post(payload.toString().toRequestBody(jsonMediaType))
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) TradePulse/1.0")
-                .header("Origin", "https://www.tradingview.com")
-                .header("Referer", "https://www.tradingview.com/")
-                .build()
-
-            try {
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "TradingView $region scan HTTP ${response.code}")
-                        return@use
-                    }
-                    val body = response.body?.string() ?: return@use
-                    val parsed = parseScannerResponse(body)
-                    for (quote in parsed) {
-                        val existing = collected[quote.symbol]
-                        val prefEx = normExchanges[quote.symbol.uppercase()].orEmpty()
-                        val matchesPref = prefEx.isNotBlank() && quote.exchange.equals(prefEx, ignoreCase = true)
-                        val existingMatchesPref = prefEx.isNotBlank() && existing?.exchange.equals(prefEx, ignoreCase = true)
-                        val preferIndia = region == "india" && quote.exchange.equals("NSE", ignoreCase = true)
-                        if (existing == null ||
-                            (matchesPref && !existingMatchesPref) ||
-                            (!existingMatchesPref && preferIndia && !existing.exchange.equals("NASDAQ", true) && !existing.exchange.equals("NYSE", true)) ||
-                            (!existingMatchesPref && !matchesPref && quote.marketCap > existing.marketCap)
-                        ) {
-                            collected[quote.symbol] = quote
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "TradingView $region scan error: ${e.message}")
+        // 1. Direct exact EXCHANGE:SYMBOL resolution via /global/scan (works across Stocks, Crypto, FX, Futures, Commodities, Indices)
+        if (exactTickers.isNotEmpty()) {
+            val tickerMatches = fetchExactTickers("global", exactTickers)
+            for (q in tickerMatches) {
+                collected["${q.exchange.uppercase()}:${q.symbol.uppercase()}"] = q
+                collected.putIfAbsent(q.symbol.uppercase(), q)
             }
         }
 
-        collected.values.toList()
+        // 2. Fallback regional/asset-class name scans for any unresolved bare symbols
+        val unresolvedBare = cleanEntries.filter { (_, bare, prefEx) ->
+            val exactKey = if (prefEx.isNotBlank()) "$prefEx:$bare" else bare
+            exactKey !in collected && bare !in collected
+        }
+
+        if (unresolvedBare.isNotEmpty()) {
+            val bareNames = unresolvedBare.map { it.second }.distinct()
+            val normExchanges = cleanEntries.associate { (_, bare, prefEx) -> bare to prefEx }
+
+            for (region in listOf("america", "india", "crypto", "forex", "futures", "cfd", "global")) {
+                val remaining = bareNames.filter { sym ->
+                    val prefEx = normExchanges[sym].orEmpty()
+                    val alreadyHasPreferred = if (prefEx.isNotBlank()) {
+                        collected.containsKey("$prefEx:$sym")
+                    } else {
+                        collected.containsKey(sym)
+                    }
+                    if (alreadyHasPreferred) return@filter false
+                    val wantsIndia = prefEx == "NSE" || prefEx == "BSE" || prefEx == "MCX"
+                    !(region == "america" && wantsIndia)
+                }
+                if (remaining.isEmpty()) continue
+
+                val payload = JSONObject().apply {
+                    put("filter", JSONArray().apply {
+                        put(JSONObject().apply {
+                            put("left", "name")
+                            put("operation", "in_range")
+                            put("right", JSONArray(remaining))
+                        })
+                    })
+                    put("options", JSONObject().apply { put("lang", "en") })
+                    put("columns", JSONArray(requestedColumns))
+                    if (region in setOf("america", "india")) {
+                        put("sort", JSONObject().apply {
+                            put("sortBy", "market_cap_basic")
+                            put("sortOrder", "desc")
+                        })
+                    }
+                    put("range", JSONArray(listOf(0, remaining.size * 5)))
+                }
+
+                try {
+                    val parsed = postScanner(region, payload)
+                    for (quote in parsed) {
+                        val symUpper = quote.symbol.uppercase()
+                        val exUpper = quote.exchange.uppercase()
+                        collected["$exUpper:$symUpper"] = quote
+                        val existing = collected[symUpper]
+                        val prefEx = normExchanges[symUpper].orEmpty()
+                        val matchesPref = prefEx.isNotBlank() && exUpper == prefEx
+                        val existingMatchesPref = prefEx.isNotBlank() && existing?.exchange?.equals(prefEx, true) == true
+                        val preferIndia = region == "india" && exUpper == "NSE"
+                        val preferBinance = region == "crypto" && exUpper == "BINANCE"
+                        if (existing == null ||
+                            (matchesPref && !existingMatchesPref) ||
+                            (!existingMatchesPref && (preferIndia || preferBinance)) ||
+                            (!existingMatchesPref && !matchesPref && quote.marketCap > existing.marketCap)
+                        ) {
+                            collected[symUpper] = quote
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "TradingView $region scan error: ${e.message}")
+                }
+            }
+        }
+
+        collected.values
+            .distinctBy { "${it.exchange.uppercase()}:${it.symbol.uppercase()}" }
     }
 
-    suspend fun fetchTopMarketLeaders(limit: Int = 18): List<TradingViewQuote> = withContext(Dispatchers.IO) {
+    suspend fun fetchTopMarketLeaders(limit: Int = 14): List<TradingViewQuote> = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("filter", JSONArray().apply {
                 put(JSONObject().apply {
@@ -142,26 +182,10 @@ class TradingViewApiService(private val client: OkHttpClient) {
             })
             put("range", JSONArray(listOf(0, limit)))
         }
-
-        val request = Request.Builder()
-            .url("https://scanner.tradingview.com/america/scan")
-            .post(payload.toString().toRequestBody(jsonMediaType))
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) TradePulse/1.0")
-            .header("Origin", "https://www.tradingview.com")
-            .header("Referer", "https://www.tradingview.com/")
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("TradingView US scanner returned HTTP ${response.code}")
-            }
-            val body = response.body?.string()
-                ?: throw IllegalStateException("Empty TradingView scanner response")
-            parseScannerResponse(body)
-        }
+        postScanner("america", payload, forcedAssetClass = AssetClass.STOCKS)
     }
 
-    suspend fun fetchIndiaMarketLeaders(limit: Int = 18): List<TradingViewQuote> = withContext(Dispatchers.IO) {
+    suspend fun fetchIndiaMarketLeaders(limit: Int = 14): List<TradingViewQuote> = withContext(Dispatchers.IO) {
         val payload = JSONObject().apply {
             put("filter", JSONArray().apply {
                 put(JSONObject().apply {
@@ -188,28 +212,83 @@ class TradingViewApiService(private val client: OkHttpClient) {
             })
             put("range", JSONArray(listOf(0, limit)))
         }
+        postScanner("india", payload, forcedAssetClass = AssetClass.STOCKS)
+    }
 
-        val request = Request.Builder()
-            .url("https://scanner.tradingview.com/india/scan")
-            .post(payload.toString().toRequestBody(jsonMediaType))
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) TradePulse/1.0")
-            .header("Origin", "https://www.tradingview.com")
-            .header("Referer", "https://www.tradingview.com/")
-            .build()
+    suspend fun fetchCryptoLeaders(): List<TradingViewQuote> = withContext(Dispatchers.IO) {
+        val tickers = listOf(
+            "BINANCE:BTCUSDT", "BINANCE:ETHUSDT", "BINANCE:SOLUSDT", "BINANCE:XRPUSDT",
+            "BINANCE:BNBUSDT", "BINANCE:DOGEUSDT", "BINANCE:ADAUSDT", "BINANCE:AVAXUSDT",
+            "BINANCE:LINKUSDT", "BINANCE:SUIUSDT", "BINANCE:TONUSDT", "BINANCE:LTCUSDT"
+        )
+        fetchExactTickers("crypto", tickers, forcedAssetClass = AssetClass.CRYPTO)
+            .ifEmpty { fetchExactTickers("global", tickers, forcedAssetClass = AssetClass.CRYPTO) }
+    }
 
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IllegalStateException("TradingView India scanner returned HTTP ${response.code}")
+    suspend fun fetchForexLeaders(): List<TradingViewQuote> = withContext(Dispatchers.IO) {
+        val tickers = listOf(
+            "FX:EURUSD", "FX:GBPUSD", "FX:USDJPY", "FX_IDC:USDINR",
+            "FX:AUDUSD", "FX:USDCAD", "FX:USDCHF", "FX:NZDUSD",
+            "FX:EURJPY", "FX:GBPJPY", "FX:EURGBP"
+        )
+        fetchExactTickers("forex", tickers, forcedAssetClass = AssetClass.FOREX)
+            .ifEmpty { fetchExactTickers("global", tickers, forcedAssetClass = AssetClass.FOREX) }
+    }
+
+    suspend fun fetchCommodityLeaders(): List<TradingViewQuote> = withContext(Dispatchers.IO) {
+        val tickers = listOf(
+            "OANDA:XAUUSD", "OANDA:XAGUSD", "TVC:USOIL", "TVC:UKOIL",
+            "OANDA:NATGASUSD", "TVC:GOLD", "TVC:SILVER", "OANDA:XCUUSD"
+        )
+        fetchExactTickers("cfd", tickers, forcedAssetClass = AssetClass.COMMODITIES)
+            .ifEmpty { fetchExactTickers("global", tickers, forcedAssetClass = AssetClass.COMMODITIES) }
+            .distinctBy { it.symbol.uppercase() }
+    }
+
+    suspend fun fetchFuturesLeaders(): List<TradingViewQuote> = withContext(Dispatchers.IO) {
+        val tickers = listOf(
+            "CME_MINI:ES1!", "CME_MINI:NQ1!", "CBOT_MINI:YM1!", "CME_MINI:RTY1!",
+            "COMEX:GC1!", "COMEX:SI1!", "NYMEX:CL1!", "NYMEX:NG1!",
+            "COMEX:HG1!", "CBOT:ZB1!", "CBOT:ZC1!", "MCX:GOLD1!"
+        )
+        fetchExactTickers("futures", tickers, forcedAssetClass = AssetClass.FUTURES)
+            .ifEmpty { fetchExactTickers("global", tickers, forcedAssetClass = AssetClass.FUTURES) }
+    }
+
+    suspend fun fetchIndicesLeaders(): List<TradingViewQuote> = withContext(Dispatchers.IO) {
+        val cfdTickers = listOf(
+            "SP:SPX", "NASDAQ:NDX", "DJ:DJI", "TVC:VIX", "TVC:DXY",
+            "TVC:UKX", "XETR:DAX", "TVC:NI225"
+        )
+        val indiaTickers = listOf("NSE:NIFTY", "NSE:BANKNIFTY", "BSE:SENSEX")
+        coroutineScope {
+            val gDef = async {
+                runCatching { fetchExactTickers("global", cfdTickers, forcedAssetClass = AssetClass.INDICES) }
+                    .getOrDefault(emptyList())
             }
-            val body = response.body?.string()
-                ?: throw IllegalStateException("Empty TradingView India scanner response")
-            parseScannerResponse(body)
+            val iDef = async {
+                runCatching { fetchExactTickers("india", indiaTickers, forcedAssetClass = AssetClass.INDICES) }
+                    .getOrDefault(emptyList())
+            }
+            (iDef.await() + gDef.await()).distinctBy { "${it.exchange}:${it.symbol}" }
         }
     }
 
-    suspend fun searchSymbols(query: String): List<SymbolSearchResult> = withContext(Dispatchers.IO) {
+    suspend fun searchSymbols(
+        query: String,
+        assetFilter: AssetClass? = null
+    ): List<SymbolSearchResult> = withContext(Dispatchers.IO) {
         val encoded = java.net.URLEncoder.encode(query.trim(), "UTF-8")
-        val url = "https://symbol-search.tradingview.com/symbol_search/v3/?text=$encoded&hl=1&exchange=&lang=en&search_type=stocks&domain=production"
+        val searchTypeParam = when (assetFilter) {
+            AssetClass.STOCKS -> "&search_type=stocks"
+            AssetClass.CRYPTO -> "&search_type=crypto"
+            AssetClass.FOREX -> "&search_type=forex"
+            AssetClass.FUTURES -> "&search_type=futures"
+            AssetClass.COMMODITIES -> "&search_type=cfd"
+            AssetClass.INDICES -> "&search_type=index"
+            null -> "" // Universal search across Stocks, Crypto, Forex, Futures, Commodities, Indices, Funds, Bonds
+        }
+        val url = "https://symbol-search.tradingview.com/symbol_search/v3/?text=$encoded&hl=1&exchange=&lang=en${searchTypeParam}&domain=production"
 
         val request = Request.Builder()
             .url(url)
@@ -234,30 +313,90 @@ class TradingViewApiService(private val client: OkHttpClient) {
                     val desc = obj.optString("description").replace(Regex("<[^>]*>"), "").trim()
                     val type = obj.optString("type").trim()
                     if (rawSym.isNotBlank()) {
-                        add(SymbolSearchResult(rawSym, exchange, desc.ifBlank { rawSym }, type))
+                        val ac = detectAssetClass(rawSym, exchange, tvType = type, sector = desc)
+                        val ticker = if (exchange.isNotBlank()) "$exchange:$rawSym" else rawSym
+                        add(
+                            SymbolSearchResult(
+                                symbol = rawSym,
+                                exchange = exchange,
+                                description = desc.ifBlank { rawSym },
+                                type = type.ifBlank { ac.shortBadge.lowercase() },
+                                assetClass = ac,
+                                tvTicker = ticker
+                            )
+                        )
                     }
                 }
             }
-                .sortedByDescending { it.exchange.equals("NSE", true) || it.exchange.equals("BSE", true) || it.exchange.equals("NASDAQ", true) || it.exchange.equals("NYSE", true) }
+                .filter { hit -> assetFilter == null || hit.assetClass == assetFilter }
+                .sortedByDescending {
+                    it.exchange.uppercase() in setOf(
+                        "NSE", "BSE", "NASDAQ", "NYSE", "BINANCE", "FX", "FX_IDC", "OANDA",
+                        "CME_MINI", "COMEX", "NYMEX", "CBOT", "TVC", "MCX"
+                    )
+                }
                 .distinctBy { "${it.exchange}:${it.symbol}" }
-                .take(24)
+                .take(32)
         }
     }
 
-    private fun parseScannerResponse(rawJson: String): List<TradingViewQuote> {
+    private fun fetchExactTickers(
+        region: String,
+        tickers: List<String>,
+        forcedAssetClass: AssetClass? = null
+    ): List<TradingViewQuote> {
+        if (tickers.isEmpty()) return emptyList()
+        val payload = JSONObject().apply {
+            put("symbols", JSONObject().apply {
+                put("tickers", JSONArray(tickers))
+                put("query", JSONObject().apply { put("types", JSONArray()) })
+            })
+            put("columns", JSONArray(requestedColumns))
+        }
+        return postScanner(region, payload, forcedAssetClass)
+    }
+
+    private fun postScanner(
+        region: String,
+        payload: JSONObject,
+        forcedAssetClass: AssetClass? = null
+    ): List<TradingViewQuote> {
+        val request = Request.Builder()
+            .url("https://scanner.tradingview.com/$region/scan")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 15) TradePulse/1.0")
+            .header("Origin", "https://www.tradingview.com")
+            .header("Referer", "https://www.tradingview.com/")
+            .build()
+
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("TradingView $region scanner returned HTTP ${response.code}")
+            }
+            val body = response.body?.string()
+                ?: throw IllegalStateException("Empty TradingView $region scanner response")
+            return parseScannerResponse(body, forcedAssetClass)
+        }
+    }
+
+    private fun parseScannerResponse(
+        rawJson: String,
+        forcedAssetClass: AssetClass? = null
+    ): List<TradingViewQuote> {
         val root = JSONObject(rawJson)
         val dataArray = root.optJSONArray("data") ?: return emptyList()
         val quotes = mutableListOf<TradingViewQuote>()
 
         for (i in 0 until dataArray.length()) {
             val item = dataArray.optJSONObject(i) ?: continue
+            val itemTicker = item.optString("s").trim()
             val d = item.optJSONArray("d") ?: continue
             if (d.length() < 10) continue
 
-            val symbol = d.optString(0).trim()
-            val exchange = d.optString(1).trim()
+            val symbol = d.optString(0).trim().ifBlank { itemTicker.substringAfter(':') }
+            val exchange = d.optString(1).trim().ifBlank { itemTicker.substringBefore(':', "") }
             val description = d.optString(2).trim().ifBlank { symbol }
-            val sector = d.optString(3).trim().ifBlank { "Equities" }
+            val rawSector = d.optString(3).trim()
             val close = d.optDoubleOrNull(4) ?: continue
             val changePct = d.optDoubleOrNull(5) ?: 0.0
             val volume = d.optDoubleOrNull(6)?.toLong() ?: 0L
@@ -276,6 +415,11 @@ class TradingViewApiService(private val client: OkHttpClient) {
             val atr = d.optDoubleOrNull(19)
             val high52w = d.optDoubleOrNull(20)
             val low52w = d.optDoubleOrNull(21)
+            val tvType = if (d.length() > 22) d.optString(22).trim() else ""
+
+            val resolvedClass = forcedAssetClass ?: detectAssetClass(symbol, exchange, tvType, rawSector)
+            val sector = rawSector.ifBlank { resolvedClass.label }
+            val canonicalTicker = itemTicker.ifBlank { toCanonicalTvTicker(symbol, exchange, resolvedClass) }
 
             val volBoost = if (avgVol > 0 && volume > avgVol * 1.25) (if (changePct >= 0) 8.0 else -8.0) else 0.0
             val rawSentiment = (recAll * 60.0 + changePct * 4.5 + volBoost).coerceIn(-100.0, 100.0)
@@ -313,7 +457,9 @@ class TradingViewApiService(private val client: OkHttpClient) {
                     high52w = high52w,
                     low52w = low52w,
                     sentimentScore = sentimentScore,
-                    sentimentLabel = sentimentLabel
+                    sentimentLabel = sentimentLabel,
+                    assetClass = resolvedClass,
+                    tvTicker = canonicalTicker
                 )
             )
         }

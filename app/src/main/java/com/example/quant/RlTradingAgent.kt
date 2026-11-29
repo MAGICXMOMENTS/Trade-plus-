@@ -46,7 +46,7 @@ object RlTradingAgent {
                 emaSlow = ema50.getOrNull(i) ?: closes[i],
                 rsi = rsi.getOrNull(i) ?: 50.0,
                 macdHist = macdHist.getOrNull(i) ?: 0.0,
-                atrPct = ((atr.getOrNull(i) ?: (closes[i] * 0.02)) / closes[i].coerceAtLeast(0.01)) * 100.0
+                atrPct = ((atr.getOrNull(i) ?: (closes[i] * 0.02)) / closes[i].coerceAtLeast(1e-7)) * 100.0
             )
         }
 
@@ -72,7 +72,7 @@ object RlTradingAgent {
                     argmax(qVals)
                 }
 
-                val ret = ln((closes[t] / closes[t - 1].coerceAtLeast(0.01)).coerceAtLeast(0.0001))
+                val ret = ln((closes[t] / closes[t - 1].coerceAtLeast(1e-7)).coerceAtLeast(0.0001))
                 val exposure = exposureByAction[action]
                 val turnoverPenalty = if (action != prevAction) txCostBps else 0.0
                 val drawdownPenalty = if (ret < -0.015 && exposure > 0.0) absPenalty(ret, exposure) else 0.0
@@ -99,7 +99,7 @@ object RlTradingAgent {
             val qVals = qTable[s] ?: DoubleArray(3)
             val bestAct = argmax(qVals)
             val expWeight = exposureByAction[bestAct]
-            val barRet = (closes[t] - closes[t - 1]) / closes[t - 1].coerceAtLeast(0.01)
+            val barRet = (closes[t] - closes[t - 1]) / closes[t - 1].coerceAtLeast(1e-7)
 
             val stratRet = (expWeight * barRet) - (if (expWeight != prevExp) txCostBps else 0.0)
             strategyReturns.add(stratRet)
@@ -126,7 +126,7 @@ object RlTradingAgent {
             emaSlow = analysis.ema50,
             rsi = analysis.rsi14,
             macdHist = analysis.macdHistogram,
-            atrPct = (analysis.atr14 / analysis.currentPrice.coerceAtLeast(0.01)) * 100.0
+            atrPct = (analysis.atr14 / analysis.currentPrice.coerceAtLeast(1e-7)) * 100.0
         )
         val liveQ = qTable[liveState] ?: DoubleArray(3)
         val qLong = liveQ[0]

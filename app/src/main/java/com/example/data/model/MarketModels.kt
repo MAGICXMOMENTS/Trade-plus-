@@ -1,5 +1,267 @@
 package com.example.data.model
 
+import java.util.Locale
+import kotlin.math.abs
+
+enum class AssetClass(val label: String, val shortBadge: String) {
+    STOCKS("Stocks", "STOCK"),
+    CRYPTO("Crypto", "CRYPTO"),
+    FOREX("Forex", "FX"),
+    COMMODITIES("Commodities", "CMDTY"),
+    FUTURES("Futures", "FUT"),
+    INDICES("Indices", "INDEX")
+}
+
+data class RealtimeTickUpdate(
+    val symbol: String,
+    val exchange: String,
+    val tvTicker: String,
+    val price: Double,
+    val changePct: Double? = null,
+    val bar: OhlcvBar? = null,
+    val volume: Long? = null,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val source: String = "LIVE"
+)
+
+private val KNOWN_CRYPTO_EXCHANGES = setOf(
+    "BINANCE", "COINBASE", "BYBIT", "OKX", "KRAKEN", "BITSTAMP",
+    "BITFINEX", "KUCOIN", "GATEIO", "HUOBI", "HTX", "CRYPTO", "GEMINI"
+)
+
+private val KNOWN_FX_EXCHANGES = setOf(
+    "FX", "FX_IDC", "OANDA", "FOREXCOM", "SAXO", "PEPPERSTONE", "ICMARKETS", "ICEFX"
+)
+
+private val KNOWN_FUTURES_EXCHANGES = setOf(
+    "CME_MINI", "CME", "COMEX", "NYMEX", "CBOT", "CBOT_MINI", "NYBOT", "ICEUS", "ICEEUR",
+    "MCX", "NCDEX", "EUREX", "OSE", "SGX"
+)
+
+private val KNOWN_CRYPTO_BASES = setOf(
+    "BTC", "ETH", "SOL", "XRP", "BNB", "ADA", "DOGE", "AVAX", "DOT", "LINK", "LTC",
+    "BCH", "SUI", "TON", "SHIB", "PEPE", "TRX", "NEAR", "UNI", "APT", "ARB", "OP",
+    "ATOM", "FIL", "AAVE", "MATIC", "POL", "ICP", "INJ", "RNDR", "RENDER", "WIF", "BONK"
+)
+
+private val KNOWN_COMMODITY_TOKENS = setOf(
+    "XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD", "USOIL", "UKOIL", "WTICOUSD", "BCOUSD",
+    "NATGASUSD", "NGAS", "GOLD", "SILVER", "COPPER", "PLATINUM", "PALLADIUM",
+    "GC1!", "SI1!", "CL1!", "BZ1!", "NG1!", "HG1!", "PL1!", "PA1!",
+    "GOLD1!", "SILVER1!", "CRUDEOIL1!", "NATURALGAS1!", "CRUDEOIL", "NATURALGAS"
+)
+
+private val KNOWN_INDEX_TOKENS = setOf(
+    "SPX", "NDX", "IXIC", "DJI", "RUT", "VIX", "DXY", "NIFTY", "NIFTY50",
+    "BANKNIFTY", "CNX500", "CNXFINANCE", "INDIAVIX", "SENSEX", "UKX", "FTSE",
+    "DAX", "NI225", "HSI", "US500", "NAS100", "US30", "US2000", "GER40", "JP225"
+)
+
+private val KNOWN_FX_CODES = setOf(
+    "USD", "EUR", "GBP", "JPY", "INR", "AUD", "NZD", "CAD", "CHF", "CNH", "CNY",
+    "HKD", "SGD", "SEK", "NOK", "MXN", "ZAR", "TRY", "KRW", "BRL"
+)
+
+fun isPureFxPair(symbol: String, exchange: String = ""): Boolean {
+    val clean = symbol.trim().uppercase()
+        .substringAfter(':')
+        .removeSuffix("=X")
+    if (clean in KNOWN_COMMODITY_TOKENS) return false
+    if (clean.length == 6) {
+        val base = clean.substring(0, 3)
+        val quote = clean.substring(3, 6)
+        if (base in KNOWN_FX_CODES && quote in KNOWN_FX_CODES && base != quote) return true
+    }
+    val ex = exchange.trim().uppercase()
+    return ex in KNOWN_FX_EXCHANGES && !clean.startsWith("XAU") && !clean.startsWith("XAG") &&
+        !clean.contains("OIL") && !clean.contains("GAS") && !clean.contains("US30") && !clean.contains("SPX")
+}
+
+fun detectAssetClass(
+    symbol: String,
+    exchange: String = "",
+    tvType: String = "",
+    sector: String = ""
+): AssetClass {
+    val rawSym = symbol.trim().uppercase()
+    val rawEx = if (rawSym.contains(':') && exchange.isBlank()) rawSym.substringBefore(':') else exchange.trim().uppercase()
+    val sym = rawSym.substringAfter(':')
+    val type = tvType.trim().lowercase()
+    val sec = sector.trim().lowercase()
+
+    return when {
+        type == "crypto" || rawEx in KNOWN_CRYPTO_EXCHANGES ||
+            sym.endsWith("USDT") || sym.endsWith("USDC") || sym.endsWith("BUSD") ||
+            sym.endsWith("-USD") || sym.endsWith("-USDT") || sym in KNOWN_CRYPTO_BASES ||
+            (sym.endsWith("USD") && sym.removeSuffix("USD") in KNOWN_CRYPTO_BASES) -> AssetClass.CRYPTO
+
+        sym in KNOWN_COMMODITY_TOKENS || sym.startsWith("XAU") || sym.startsWith("XAG") ||
+            sym.endsWith("OIL") || sym.contains("GOLD") || sym.contains("SILVER") ||
+            sym.contains("CRUDE") || sym.contains("NATGAS") || sec.contains("commodit") ||
+            type == "commodity" -> AssetClass.COMMODITIES
+
+        type == "forex" || isPureFxPair(sym, rawEx) -> AssetClass.FOREX
+
+        type == "futures" || sym.endsWith("!") || sym.endsWith("=F") || rawEx in KNOWN_FUTURES_EXCHANGES ->
+            AssetClass.FUTURES
+
+        type == "index" || sym.startsWith("^") || sym in KNOWN_INDEX_TOKENS ||
+            rawEx == "TVC" && sym in KNOWN_INDEX_TOKENS -> AssetClass.INDICES
+
+        else -> AssetClass.STOCKS
+    }
+}
+
+fun isIndianSymbol(exchange: String, symbol: String = ""): Boolean {
+    val ex = exchange.trim().uppercase()
+    val sym = symbol.trim().uppercase().substringAfter(':')
+    return ex == "NSE" || ex == "BSE" || ex == "NSI" || ex == "BOM" || ex == "MCX" ||
+        sym.endsWith(".NS") || sym.endsWith(".BO") ||
+        sym == "NIFTY" || sym == "BANKNIFTY" || sym == "SENSEX" || sym == "INDIAVIX"
+}
+
+fun resolveCurrencySymbol(
+    exchange: String,
+    symbol: String = "",
+    assetClass: AssetClass? = null
+): String {
+    val rawEx = if (symbol.contains(':') && exchange.isBlank()) symbol.substringBefore(':').trim().uppercase() else exchange.trim().uppercase()
+    val clean = symbol.trim().uppercase().substringAfter(':')
+    val resolvedClass = assetClass ?: detectAssetClass(clean, rawEx)
+
+    if (resolvedClass == AssetClass.INDICES) return ""
+    if (resolvedClass == AssetClass.FOREX) {
+        return when {
+            clean.endsWith("INR") || clean.endsWith("INR=X") -> "₹"
+            else -> ""
+        }
+    }
+    if (isIndianSymbol(rawEx, clean)) return "₹"
+    return when {
+        rawEx in setOf("XETR", "FWB", "EURONEXT", "MIL", "BME") || clean.endsWith(".DE") || clean.endsWith(".PA") -> "€"
+        rawEx == "LSE" || clean.endsWith(".L") -> "£"
+        rawEx == "TSE" || clean.endsWith(".T") -> "¥"
+        clean.endsWith("INR") -> "₹"
+        else -> "$"
+    }
+}
+
+fun decimalPlacesForAsset(value: Double, exchange: String = "", symbol: String = ""): Int {
+    val clean = symbol.trim().uppercase().substringAfter(':').removeSuffix("=X")
+    if (isPureFxPair(clean, exchange)) {
+        return if (clean.endsWith("JPY") || clean.endsWith("INR")) 3 else 5
+    }
+    val mag = abs(value)
+    return when {
+        mag == 0.0 -> 2
+        mag < 0.001 -> 8
+        mag < 0.05 -> 6
+        mag < 2.0 -> 4
+        mag < 20.0 -> 3
+        else -> 2
+    }
+}
+
+fun formatAssetNumber(
+    value: Double,
+    exchange: String = "",
+    symbol: String = "",
+    isAxis: Boolean = false,
+    withThousands: Boolean = false
+): String {
+    if (!value.isFinite()) return "0.00"
+    val clean = symbol.trim().uppercase().substringAfter(':').removeSuffix("=X")
+    val isFx = isPureFxPair(clean, exchange)
+    val decimals = when {
+        isFx -> if (clean.endsWith("JPY") || clean.endsWith("INR")) 3 else if (isAxis) 4 else 5
+        isAxis && abs(value) >= 10_000.0 -> 0
+        isAxis && abs(value) >= 1_000.0 -> 1
+        else -> decimalPlacesForAsset(value, exchange, symbol)
+    }
+    val pattern = if (withThousands) "%,.${decimals}f" else "%.${decimals}f"
+    return String.format(Locale.US, pattern, value)
+}
+
+fun formatAssetPrice(
+    value: Double,
+    currencySymbol: String,
+    exchange: String = "",
+    symbol: String = "",
+    isAxis: Boolean = false,
+    withThousands: Boolean = false
+): String = "$currencySymbol${formatAssetNumber(value, exchange, symbol, isAxis, withThousands)}"
+
+fun toCanonicalTvTicker(
+    symbol: String,
+    exchange: String = "",
+    assetClass: AssetClass? = null
+): String {
+    val raw = symbol.trim().uppercase()
+    if (raw.contains(':')) return raw
+    val clean = raw.removeSuffix(".NS").removeSuffix(".BO")
+    val ex = exchange.trim().uppercase()
+    if (ex.isNotBlank() && ex !in setOf(
+            "NMS", "NYQ", "NGM", "PCX", "ASE", "CCC", "CCY", "CMX", "NYM",
+            "CBT", "CME", "XCME", "NSI", "BOM", "SNP", "NIM", "DJI",
+            "CRYPTO", "FOREX", "FUTURES", "COMMODITIES", "INDICES", "INDEX"
+        )
+    ) {
+        return "$ex:$clean"
+    }
+    val mappedEx = when (ex) {
+        "NMS", "NGM" -> "NASDAQ"
+        "NYQ" -> "NYSE"
+        "PCX", "ASE" -> "AMEX"
+        "NSI" -> "NSE"
+        "BOM" -> "BSE"
+        else -> ""
+    }
+    if (mappedEx.isNotBlank()) return "$mappedEx:$clean"
+
+    val resolvedClass = assetClass ?: detectAssetClass(clean, ex)
+    return when {
+        raw.endsWith(".NS") -> "NSE:$clean"
+        raw.endsWith(".BO") -> "BSE:$clean"
+        clean == "GOLD" || clean == "XAUUSD" -> "OANDA:XAUUSD"
+        clean == "SILVER" || clean == "XAGUSD" -> "OANDA:XAGUSD"
+        clean == "USOIL" || clean == "WTICOUSD" -> "TVC:USOIL"
+        clean == "UKOIL" || clean == "BCOUSD" -> "TVC:UKOIL"
+        clean == "NGAS" || clean == "NATGASUSD" -> "OANDA:NATGASUSD"
+        clean == "ES1!" -> "CME_MINI:ES1!"
+        clean == "NQ1!" -> "CME_MINI:NQ1!"
+        clean == "YM1!" -> "CBOT_MINI:YM1!"
+        clean == "RTY1!" -> "CME_MINI:RTY1!"
+        clean == "GC1!" -> "COMEX:GC1!"
+        clean == "SI1!" -> "COMEX:SI1!"
+        clean == "HG1!" -> "COMEX:HG1!"
+        clean == "CL1!" -> "NYMEX:CL1!"
+        clean == "NG1!" -> "NYMEX:NG1!"
+        clean == "ZB1!" -> "CBOT:ZB1!"
+        clean == "ZC1!" || clean == "ZW1!" || clean == "ZS1!" -> "CBOT:$clean"
+        clean == "SPX" -> "SP:SPX"
+        clean == "NDX" -> "NASDAQ:NDX"
+        clean == "DJI" -> "DJ:DJI"
+        clean == "VIX" -> "TVC:VIX"
+        clean == "DXY" -> "TVC:DXY"
+        clean == "NIFTY" || clean == "BANKNIFTY" -> "NSE:$clean"
+        clean == "SENSEX" -> "BSE:SENSEX"
+        resolvedClass == AssetClass.CRYPTO -> {
+            val pair = when {
+                clean.endsWith("USDT") || clean.endsWith("USDC") || clean.endsWith("BUSD") -> clean
+                clean.endsWith("-USD") -> "${clean.removeSuffix("-USD")}USDT"
+                clean.endsWith("USD") -> "${clean.removeSuffix("USD")}USDT"
+                else -> "${clean}USDT"
+            }
+            "BINANCE:$pair"
+        }
+        resolvedClass == AssetClass.FOREX -> {
+            val pair = clean.removeSuffix("=X")
+            if (pair.endsWith("INR")) "FX_IDC:$pair" else "FX:$pair"
+        }
+        else -> clean
+    }
+}
+
 enum class TimeframeCategory(val label: String) {
     ALL("All"),
     SCALP("Scalp"),
@@ -205,14 +467,18 @@ data class TradingViewQuote(
     val low52w: Double?,
     val sentimentScore: Int,
     val sentimentLabel: String,
-    val fetchedAtMs: Long = System.currentTimeMillis()
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+    val assetClass: AssetClass = AssetClass.STOCKS,
+    val tvTicker: String = ""
 )
 
 data class SymbolSearchResult(
     val symbol: String,
     val exchange: String,
     val description: String,
-    val type: String
+    val type: String,
+    val assetClass: AssetClass = AssetClass.STOCKS,
+    val tvTicker: String = ""
 )
 
 enum class OscillatorType(val label: String, val isPremium: Boolean = false) {
@@ -222,6 +488,46 @@ enum class OscillatorType(val label: String, val isPremium: Boolean = false) {
     MFI("MFI (14)"),
     SQUEEZE_MOMENTUM("PRO: Squeeze", isPremium = true)
 }
+
+enum class ChartCandleStyle(val label: String, val shortLabel: String) {
+    CANDLES("Candlesticks", "Candles"),
+    HEIKIN_ASHI("PRO: Heikin-Ashi", "Heikin-Ashi"),
+    AREA_LINE("Area Line", "Line")
+}
+
+enum class ChartDrawingTool(val label: String) {
+    CURSOR_PAN("Pan / Zoom"),
+    CROSSHAIR("Crosshair"),
+    RULER_MEASURE("Measure"),
+    HORIZONTAL_LINE("H-Line"),
+    TRENDLINE("Trendline"),
+    LONG_POSITION("Long R:R"),
+    SHORT_POSITION("Short R:R")
+}
+
+data class ChartHorizontalDrawing(
+    val id: Long,
+    val price: Double,
+    val label: String = "Level"
+)
+
+data class ChartTrendDrawing(
+    val id: Long,
+    val startBarIndex: Int,
+    val startPrice: Double,
+    val endBarIndex: Int,
+    val endPrice: Double
+)
+
+data class ChartPositionOverlay(
+    val isLong: Boolean,
+    val entryPrice: Double,
+    val stopLossPrice: Double,
+    val targetPrice: Double,
+    val shares: Int = 0,
+    val riskCash: Double = 0.0,
+    val rewardCash: Double = 0.0
+)
 
 data class PivotLevels(
     val pivot: Double,
@@ -387,7 +693,9 @@ data class IntradayScanSetup(
     val riskRewardRatio: Double,
     val volumeRatio: Double,
     val rsi14: Double,
-    val lastBarTimestampSec: Long
+    val lastBarTimestampSec: Long,
+    val assetClass: AssetClass = AssetClass.STOCKS,
+    val tvTicker: String = ""
 )
 
 data class TechnicalAnalysisResult(
@@ -425,6 +733,8 @@ data class TechnicalAnalysisResult(
     val fibLevels: FibonacciLevels,
     val ema21Series: List<Double?>,
     val ema50Series: List<Double?>,
+    val ema9Series: List<Double?> = emptyList(),
+    val sma200Series: List<Double?> = emptyList(),
     val bollingerUpperSeries: List<Double?>,
     val bollingerLowerSeries: List<Double?>,
     val vwapSeries: List<Double?>,

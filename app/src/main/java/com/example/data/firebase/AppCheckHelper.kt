@@ -18,7 +18,10 @@ private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 
+@Volatile
 private var hasLaunchDebugToken: Boolean = false
+@Volatile
+private var recaptchaFallbackActive: Boolean = false
 
 @SuppressLint("ApplySharedPref")
 fun configureAppCheck(context: Context, intent: Intent?) {
@@ -37,6 +40,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
 
             if (!debugToken.isNullOrEmpty()) {
                 hasLaunchDebugToken = true
+                recaptchaFallbackActive = false
                 val persistenceKey = FirebaseApp.getInstance().persistenceKey
                 val prefs = context.getSharedPreferences(
                     "$DEBUG_STORE_PREFIX$persistenceKey",
@@ -48,14 +52,19 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     putString(DEBUG_SECRET_KEY, debugToken)
                 }
                 Log.d(TAG, "App Check debug secret configured successfully.")
-            } else {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            } else if (!recaptchaFallbackActive) {
                 Log.w(TAG, "No debug token found in Intent extra.")
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            } else {
+                Log.d(TAG, "Keeping active reCAPTCHA App Check fallback across new intent.")
             }
-
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
             installRecaptchaProvider(context)
         }
@@ -82,21 +91,51 @@ private fun installRecaptchaProvider(context: Context): Boolean {
     return true
 }
 
-internal fun tryActivateRecaptchaFallback(context: Context): Boolean {
-    if (!BuildConfig.DEBUG || hasLaunchDebugToken) return false
-    return try {
-        if (!ensureFirebaseAppInitialized(context)) return false
-        installRecaptchaProvider(context)
-    } catch (t: Throwable) {
-        Log.w(TAG, "Recaptcha fallback activation failed: ${t.message}")
-        false
+private fun resetCachedAppCheckState(appCheck: FirebaseAppCheck) {
+    try {
+        appCheck.javaClass.getMethod("resetAppCheckState").invoke(appCheck)
+    } catch (_: Throwable) {
+        // Safe fallback: getAppCheckToken(true) will overwrite any cached token.
     }
 }
 
+internal fun activateRecaptchaFallback(context: Context): Result<Unit> {
+    if (!BuildConfig.DEBUG) {
+        return Result.failure(IllegalStateException("Release build already uses reCAPTCHA App Check."))
+    }
+    if (hasLaunchDebugToken) {
+        return Result.failure(IllegalStateException("Launch debug token was provided via Intent extra."))
+    }
+    return try {
+        if (!ensureFirebaseAppInitialized(context)) {
+            return Result.failure(IllegalStateException("FirebaseApp could not be initialized."))
+        }
+        val appCheck = FirebaseAppCheck.getInstance()
+        resetCachedAppCheckState(appCheck)
+        if (installRecaptchaProvider(context)) {
+            recaptchaFallbackActive = true
+            Result.success(Unit)
+        } else {
+            restoreDebugAppCheckProvider()
+            Result.failure(IllegalStateException("recaptcha_site_key is missing or invalid."))
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "Recaptcha fallback activation failed: ${t.message}")
+        restoreDebugAppCheckProvider()
+        Result.failure(t)
+    }
+}
+
+internal fun tryActivateRecaptchaFallback(context: Context): Boolean =
+    activateRecaptchaFallback(context).isSuccess
+
 internal fun restoreDebugAppCheckProvider() {
     if (!BuildConfig.DEBUG) return
+    recaptchaFallbackActive = false
     try {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+        val appCheck = FirebaseAppCheck.getInstance()
+        resetCachedAppCheckState(appCheck)
+        appCheck.installAppCheckProviderFactory(
             DebugAppCheckProviderFactory.getInstance()
         )
     } catch (_: Throwable) {

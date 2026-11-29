@@ -6,6 +6,7 @@ import com.example.data.model.RlAction
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.TechnicalAnalysisResult
 import com.example.data.model.TradingViewQuote
+import com.example.data.model.formatAssetNumber
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -321,5 +322,5 @@ object PredictionEngine {
         return slope to r2
     }
 
-    private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
+    private fun fmt(v: Double): String = formatAssetNumber(v)
 }

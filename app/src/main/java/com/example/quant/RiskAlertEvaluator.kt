@@ -8,6 +8,7 @@ import com.example.data.model.RiskAlertRule
 import com.example.data.model.RiskProfile
 import com.example.data.model.TradingViewQuote
 import com.example.data.model.TriggeredRiskAlert
+import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import java.util.Locale
 
@@ -192,6 +193,6 @@ object RiskAlertEvaluator {
         return alerts.sortedBy { it.severity.ordinal }
     }
 
-    private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
+    private fun fmt(v: Double): String = formatAssetNumber(v)
     private fun fmtSigned(v: Double): String = String.format(Locale.US, "%+.2f", v)
 }

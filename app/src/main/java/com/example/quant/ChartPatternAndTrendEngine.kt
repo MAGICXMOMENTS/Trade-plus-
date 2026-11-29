@@ -8,6 +8,7 @@ import com.example.data.model.PatternBotStatus
 import com.example.data.model.PatternLineSegment
 import com.example.data.model.RecognizedPattern
 import com.example.data.model.TrendlinePoint
+import com.example.data.model.formatAssetNumber
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -171,7 +172,7 @@ object ChartPatternAndTrendEngine {
                     }
                 }
 
-                val projLast = (p1.price + slope * (lastIdx - p1.barIndex)).coerceAtLeast(0.01)
+                val projLast = (p1.price + slope * (lastIdx - p1.barIndex)).coerceAtLeast(1e-7)
                 val spanWeight = dx.toDouble() * 0.35
                 val recencyWeight = p2.barIndex.toDouble() * 0.20
                 val score = touches * 14.0 + spanWeight + recencyWeight - violations * 22.0
@@ -204,7 +205,7 @@ object ChartPatternAndTrendEngine {
         }
         val swingLow = bars[lowIdx].low
         val swingHigh = bars[highIdx].high
-        val range = (swingHigh - swingLow).coerceAtLeast(0.01)
+        val range = (swingHigh - swingLow).coerceAtLeast(1e-7)
         val isBullishImpulse = lowIdx <= highIdx
 
         val l236: Double
@@ -229,8 +230,8 @@ object ChartPatternAndTrendEngine {
             l500 = swingLow + 0.500 * range
             l618 = swingLow + 0.618 * range
             l786 = swingLow + 0.786 * range
-            ext1272 = (swingHigh - 1.272 * range).coerceAtLeast(0.01)
-            ext1618 = (swingHigh - 1.618 * range).coerceAtLeast(0.01)
+            ext1272 = (swingHigh - 1.272 * range).coerceAtLeast(1e-7)
+            ext1618 = (swingHigh - 1.618 * range).coerceAtLeast(1e-7)
         }
 
         val lastClose = bars.last().close
@@ -334,7 +335,7 @@ object ChartPatternAndTrendEngine {
                 abs(supSlopeNorm) <= 0.05 && resSlopeNorm <= -0.035 && isConverging -> {
                     val bt = backtestPatternOdds(bars, atrSeries, PatternBacktestKey.DESCENDING_BREAKDOWN, isBullish = false)
                     val height = (resLine.start.price - supLine.projectedCurrentPrice).coerceAtLeast(atr * 1.5)
-                    val target = (supLine.projectedCurrentPrice - height * 0.85).coerceAtLeast(0.01)
+                    val target = (supLine.projectedCurrentPrice - height * 0.85).coerceAtLeast(1e-7)
                     val inv = resLine.projectedCurrentPrice + atr * 0.6
                     patterns += buildPattern(
                         name = "Descending Triangle",
@@ -357,7 +358,7 @@ object ChartPatternAndTrendEngine {
                         isBullish = if (resLine.breakoutTriggered) true else if (supLine.breakoutTriggered) false else null,
                         geometryFit = 74,
                         backtest = bt,
-                        target = if (bullishBreak) last.close + atr * 2.8 else (last.close - atr * 2.8).coerceAtLeast(0.01),
+                        target = if (bullishBreak) last.close + atr * 2.8 else (last.close - atr * 2.8).coerceAtLeast(1e-7),
                         invalidation = if (bullishBreak) supLine.projectedCurrentPrice else resLine.projectedCurrentPrice,
                         summary = "Volatility apex forming between converging support & resistance.",
                         lines = listOf(resSeg, supSeg)
@@ -371,7 +372,7 @@ object ChartPatternAndTrendEngine {
                         isBullish = false,
                         geometryFit = 72,
                         backtest = bt,
-                        target = (supLine.projectedCurrentPrice - atr * 2.2).coerceAtLeast(0.01),
+                        target = (supLine.projectedCurrentPrice - atr * 2.2).coerceAtLeast(1e-7),
                         invalidation = resLine.projectedCurrentPrice + atr * 0.5,
                         summary = "Upside slope narrowing; watch for support breakdown below ${fmtP(currencySymbol, supLine.projectedCurrentPrice)}.",
                         lines = listOf(resSeg, supSeg)
@@ -386,7 +387,7 @@ object ChartPatternAndTrendEngine {
                         geometryFit = 75,
                         backtest = bt,
                         target = resLine.projectedCurrentPrice + atr * 2.4,
-                        invalidation = (supLine.projectedCurrentPrice - atr * 0.5).coerceAtLeast(0.01),
+                        invalidation = (supLine.projectedCurrentPrice - atr * 0.5).coerceAtLeast(1e-7),
                         summary = "Selling pressure decelerating inside narrowing falling channel.",
                         lines = listOf(resSeg, supSeg)
                     )
@@ -458,7 +459,7 @@ object ChartPatternAndTrendEngine {
                         geometryFit = 79,
                         backtest = bt,
                         target = neckline + (neckline - min(l1.price, l2.price)) * 0.75,
-                        invalidation = (min(l1.price, l2.price) - atr * 0.5).coerceAtLeast(0.01),
+                        invalidation = (min(l1.price, l2.price) - atr * 0.5).coerceAtLeast(1e-7),
                         summary = "Dual support retest around ${fmtP(currencySymbol, (l1.price + l2.price) / 2.0)} targeting neckline ${fmtP(currencySymbol, neckline)}.",
                         lines = wLines
                     )
@@ -484,7 +485,7 @@ object ChartPatternAndTrendEngine {
                         isBullish = false,
                         geometryFit = 77,
                         backtest = bt,
-                        target = (neckline - (max(h1.price, h2.price) - neckline) * 0.75).coerceAtLeast(0.01),
+                        target = (neckline - (max(h1.price, h2.price) - neckline) * 0.75).coerceAtLeast(1e-7),
                         invalidation = max(h1.price, h2.price) + atr * 0.5,
                         summary = "Dual supply rejection around ${fmtP(currencySymbol, (h1.price + h2.price) / 2.0)} watching ${fmtP(currencySymbol, neckline)} neckline.",
                         lines = mLines
@@ -511,7 +512,7 @@ object ChartPatternAndTrendEngine {
                     geometryFit = 78,
                     backtest = bt,
                     target = last.close + poleMove * 0.75,
-                    invalidation = (flagLow - atr * 0.4).coerceAtLeast(0.01),
+                    invalidation = (flagLow - atr * 0.4).coerceAtLeast(1e-7),
                     summary = "Tight consolidation holding upper half of ${fmtP(currencySymbol, poleMove)} impulse pole.",
                     lines = listOf(
                         PatternLineSegment(poleStart, bars[poleStart].open, poleEnd, bars[poleEnd].close, true),
@@ -527,7 +528,7 @@ object ChartPatternAndTrendEngine {
                     isBullish = false,
                     geometryFit = 76,
                     backtest = bt,
-                    target = (last.close - abs(poleMove) * 0.75).coerceAtLeast(0.01),
+                    target = (last.close - abs(poleMove) * 0.75).coerceAtLeast(1e-7),
                     invalidation = flagHigh + atr * 0.4,
                     summary = "Weak counter-trend flag after sharp selloff impulse.",
                     lines = listOf(
@@ -560,7 +561,7 @@ object ChartPatternAndTrendEngine {
                 geometryFit = 75,
                 backtest = bt,
                 target = last.close + atr * 2.2,
-                invalidation = (last.low - atr * 0.4).coerceAtLeast(0.01),
+                invalidation = (last.low - atr * 0.4).coerceAtLeast(1e-7),
                 summary = "Buyers engulfed prior red bar with decisive momentum close."
             )
         } else if (bearEngulf) {
@@ -571,7 +572,7 @@ object ChartPatternAndTrendEngine {
                 isBullish = false,
                 geometryFit = 75,
                 backtest = bt,
-                target = (last.close - atr * 2.2).coerceAtLeast(0.01),
+                target = (last.close - atr * 2.2).coerceAtLeast(1e-7),
                 invalidation = last.high + atr * 0.4,
                 summary = "Sellers engulfed prior green bar near session highs."
             )
@@ -585,7 +586,7 @@ object ChartPatternAndTrendEngine {
                 geometryFit = 72,
                 backtest = bt,
                 target = last.close + atr * 2.0,
-                invalidation = (last.low - atr * 0.35).coerceAtLeast(0.01),
+                invalidation = (last.low - atr * 0.35).coerceAtLeast(1e-7),
                 summary = "Long lower wick swept stops and snapped back above open."
             )
         } else if (shootingStar) {
@@ -596,7 +597,7 @@ object ChartPatternAndTrendEngine {
                 isBullish = false,
                 geometryFit = 72,
                 backtest = bt,
-                target = (last.close - atr * 2.0).coerceAtLeast(0.01),
+                target = (last.close - atr * 2.0).coerceAtLeast(1e-7),
                 invalidation = last.high + atr * 0.35,
                 summary = "Long upper wick shows supply rejection above intraday highs."
             )
@@ -662,7 +663,7 @@ object ChartPatternAndTrendEngine {
             if (matched) {
                 matches++
                 lastMatchIdx = j
-                val entry = b.close.coerceAtLeast(0.01)
+                val entry = b.close.coerceAtLeast(1e-7)
                 var hitTargetFirst: Boolean? = null
                 for (f in (j + 1)..(j + horizon)) {
                     val fb = bars[f]
@@ -769,7 +770,7 @@ object ChartPatternAndTrendEngine {
                     isBullish = true,
                     triggerCondition = "Broke resistance trendline (${resLine.touches} touches)",
                     entryPrice = price,
-                    stopLossPrice = (resPrice - 0.9 * atr).coerceAtLeast(0.01),
+                    stopLossPrice = (resPrice - 0.9 * atr).coerceAtLeast(1e-7),
                     targetPrice = price + 2.6 * atr,
                     confidencePct = 81
                 )
@@ -780,7 +781,7 @@ object ChartPatternAndTrendEngine {
                     triggerCondition = "Broke support trendline (${supLine.touches} touches)",
                     entryPrice = price,
                     stopLossPrice = supPrice + 0.9 * atr,
-                    targetPrice = (price - 2.6 * atr).coerceAtLeast(0.01),
+                    targetPrice = (price - 2.6 * atr).coerceAtLeast(1e-7),
                     confidencePct = 79
                 )
                 abs(price - supPrice) <= atr * 0.7 -> bots += PatternBotStatus(
@@ -789,7 +790,7 @@ object ChartPatternAndTrendEngine {
                     isBullish = true,
                     triggerCondition = "Holding rising support bounce zone",
                     entryPrice = supPrice + atr * 0.1,
-                    stopLossPrice = (supPrice - atr * 1.1).coerceAtLeast(0.01),
+                    stopLossPrice = (supPrice - atr * 1.1).coerceAtLeast(1e-7),
                     targetPrice = resPrice,
                     confidencePct = 70
                 )
@@ -818,7 +819,7 @@ object ChartPatternAndTrendEngine {
                 isBullish = if (inPocket) bullSignal else null,
                 triggerCondition = autoFib.activeZoneLabel,
                 entryPrice = (pocketLo + pocketHi) / 2.0,
-                stopLossPrice = if (bullSignal) (autoFib.level786 - atr * 0.4).coerceAtLeast(0.01) else autoFib.level786 + atr * 0.4,
+                stopLossPrice = if (bullSignal) (autoFib.level786 - atr * 0.4).coerceAtLeast(1e-7) else autoFib.level786 + atr * 0.4,
                 targetPrice = autoFib.ext1272,
                 confidencePct = if (inPocket) 76 else 58
             )
@@ -837,7 +838,7 @@ object ChartPatternAndTrendEngine {
                 isBullish = topPattern.isBullish,
                 triggerCondition = "${topPattern.name} (${topPattern.historicalWinRatePct}% historical odds)",
                 entryPrice = price,
-                stopLossPrice = topPattern.invalidationPrice ?: (price - 1.6 * atr).coerceAtLeast(0.01),
+                stopLossPrice = topPattern.invalidationPrice ?: (price - 1.6 * atr).coerceAtLeast(1e-7),
                 targetPrice = topPattern.targetPrice ?: (price + 2.4 * atr),
                 confidencePct = topPattern.confidencePct
             )
@@ -858,10 +859,10 @@ object ChartPatternAndTrendEngine {
                     else -> "WATCHING"
                 },
                 isBullish = if (firedBull) true else if (firedBear) false else null,
-                triggerCondition = if (sqzOn == true) "Volatility squeeze compressed — breakout imminent" else "Squeeze momentum ${if (sqzCur >= 0) "+" else ""}${String.format(Locale.US, "%.2f", sqzCur)}",
+                triggerCondition = if (sqzOn == true) "Volatility squeeze compressed — breakout imminent" else "Squeeze momentum ${if (sqzCur >= 0) "+" else ""}${formatAssetNumber(sqzCur)}",
                 entryPrice = price,
-                stopLossPrice = if (sqzCur >= 0) (price - 1.5 * atr).coerceAtLeast(0.01) else price + 1.5 * atr,
-                targetPrice = if (sqzCur >= 0) price + 2.5 * atr else (price - 2.5 * atr).coerceAtLeast(0.01),
+                stopLossPrice = if (sqzCur >= 0) (price - 1.5 * atr).coerceAtLeast(1e-7) else price + 1.5 * atr,
+                targetPrice = if (sqzCur >= 0) price + 2.5 * atr else (price - 2.5 * atr).coerceAtLeast(1e-7),
                 confidencePct = if (firedBull || firedBear) 74 else 62
             )
         }
@@ -870,5 +871,5 @@ object ChartPatternAndTrendEngine {
     }
 
     private fun fmtP(currency: String, v: Double): String =
-        "$currency${String.format(Locale.US, "%.2f", v)}"
+        "$currency${formatAssetNumber(v)}"
 }

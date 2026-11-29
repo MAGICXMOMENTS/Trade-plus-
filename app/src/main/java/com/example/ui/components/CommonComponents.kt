@@ -264,7 +264,7 @@ fun ErrorCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Debug APK App Check Token ($projectId • ${context.packageName} → App Check → Apps → Manage debug tokens):",
+                        text = "Debug Build App Check Token ($projectId • ${context.packageName}):",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )

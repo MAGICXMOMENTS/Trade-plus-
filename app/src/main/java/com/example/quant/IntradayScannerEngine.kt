@@ -1,10 +1,13 @@
 package com.example.quant
 
+import com.example.data.model.AssetClass
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.IntradayScanSetup
 import com.example.data.model.OhlcvBar
 import com.example.data.model.SignalTier
 import com.example.data.model.TradingViewQuote
+import com.example.data.model.detectAssetClass
+import com.example.data.model.toCanonicalTvTicker
 import com.example.data.remote.currencyFor
 import kotlin.math.abs
 
@@ -50,6 +53,7 @@ object IntradayScannerEngine {
         }
 
         // Compute directional entry, stop-loss, and target1 strictly matched to setup side
+        val priceFloor = (livePrice * 0.0001).coerceAtLeast(1e-7)
         val atr = tech.atr14.coerceAtLeast(livePrice * 0.004)
         val entryLow: Double
         val entryHigh: Double
@@ -58,25 +62,25 @@ object IntradayScannerEngine {
 
         if (bullish) {
             entryLow = minOf(livePrice, tech.vwap, tech.ema21)
-                .coerceAtLeast((livePrice - 0.55 * atr).coerceAtLeast(0.01))
+                .coerceAtLeast((livePrice - 0.55 * atr).coerceAtLeast(priceFloor))
             entryHigh = livePrice + 0.15 * atr
-            val atrSl = (livePrice - 1.6 * atr).coerceAtLeast(0.01)
+            val atrSl = (livePrice - 1.6 * atr).coerceAtLeast(priceFloor)
             stopLoss = if (tech.supertrendBullish && tech.supertrend < livePrice && tech.supertrend > livePrice * 0.90) {
                 maxOf(atrSl, tech.supertrend)
             } else atrSl
             target1 = livePrice + 2.6 * atr
         } else {
-            entryLow = (livePrice - 0.15 * atr).coerceAtLeast(0.01)
+            entryLow = (livePrice - 0.15 * atr).coerceAtLeast(priceFloor)
             entryHigh = maxOf(livePrice, tech.vwap, tech.ema21).coerceAtMost(livePrice + 0.55 * atr)
             val atrSl = livePrice + 1.6 * atr
             stopLoss = if (!tech.supertrendBullish && tech.supertrend > livePrice && tech.supertrend < livePrice * 1.10) {
                 minOf(atrSl, tech.supertrend)
             } else atrSl
-            target1 = (livePrice - 2.6 * atr).coerceAtLeast(0.01)
+            target1 = (livePrice - 2.6 * atr).coerceAtLeast(priceFloor)
         }
 
-        val risk = abs(livePrice - stopLoss).coerceAtLeast(0.01)
-        val reward = abs(target1 - livePrice).coerceAtLeast(0.01)
+        val risk = abs(livePrice - stopLoss).coerceAtLeast(1e-7)
+        val reward = abs(target1 - livePrice).coerceAtLeast(1e-7)
         val rr = (reward / risk).coerceIn(0.5, 6.0)
 
         var setupScore = abs(tech.compositeScore)
@@ -108,11 +112,18 @@ object IntradayScannerEngine {
             }
         }
 
+        val resolvedEx = exchange.ifBlank { quote?.exchange.orEmpty() }
+        val resolvedAssetClass = quote?.assetClass ?: detectAssetClass(symbol, resolvedEx)
+        val resolvedTvTicker = quote?.tvTicker?.takeIf { it.isNotBlank() }
+            ?: toCanonicalTvTicker(symbol, resolvedEx, resolvedAssetClass)
+
         return IntradayScanSetup(
             symbol = symbol,
-            exchange = exchange.ifBlank { quote?.exchange.orEmpty() },
+            exchange = resolvedEx,
             companyName = companyName.ifBlank { quote?.companyName ?: symbol },
             currencySymbol = curr,
+            assetClass = resolvedAssetClass,
+            tvTicker = resolvedTvTicker,
             timeframe = timeframe,
             currentPrice = livePrice,
             changePct = chgPct,

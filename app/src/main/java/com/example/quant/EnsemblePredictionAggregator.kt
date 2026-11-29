@@ -7,6 +7,7 @@ import com.example.data.model.RiskProfile
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.TechnicalAnalysisResult
 import com.example.data.model.TradingViewQuote
+import com.example.data.model.formatAssetNumber
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -44,7 +45,7 @@ object EnsemblePredictionAggregator {
         quantPrediction: StrongPredictionResult,
         weight: Double = 0.16
     ): AiPredictorOutput {
-        val price = quote.price.coerceAtLeast(0.01)
+        val price = quote.price.coerceAtLeast(1e-7)
         val direction = when {
             quantPrediction.upProbabilityPct >= 56 -> PredictionDirectionVote.BULLISH
             quantPrediction.upProbabilityPct <= 44 -> PredictionDirectionVote.BEARISH
@@ -96,7 +97,7 @@ object EnsemblePredictionAggregator {
         val allOutputs = (cloudPredictions + quantAnchor).filter { it.targetBase > 0.0 && it.targetBase.isFinite() }
         require(allOutputs.isNotEmpty()) { "No valid AI predictor outputs available to synthesize." }
 
-        val currentPrice = quote.price.coerceAtLeast(0.01)
+        val currentPrice = quote.price.coerceAtLeast(1e-7)
 
         // Effective confidence-calibrated weights
         val rawEffectiveWeights = allOutputs.map { out ->
@@ -151,7 +152,7 @@ object EnsemblePredictionAggregator {
         val baseTargets = agentCards.map { it.targetBase }
         val minBase = baseTargets.minOrNull() ?: unifiedBase
         val maxBase = baseTargets.maxOrNull() ?: unifiedBase
-        val avgBase = baseTargets.average().coerceAtLeast(0.01)
+        val avgBase = baseTargets.average().coerceAtLeast(1e-7)
         val spreadPct = ((maxBase - minBase) / avgBase) * 100.0
 
         val dominantVotes = max(bullVotes, max(neutralVotes, bearishVotes))
@@ -285,5 +286,5 @@ object EnsemblePredictionAggregator {
         )
     }
 
-    private fun fmt(v: Double): String = String.format(Locale.US, "%.2f", v)
+    private fun fmt(v: Double): String = formatAssetNumber(v)
 }

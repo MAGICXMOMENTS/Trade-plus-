@@ -120,7 +120,7 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
         val encoded = URLEncoder.encode(yahooSymbol, "UTF-8")
         val range = rangeOverride ?: timeframe.yahooRange
         val interval = intervalOverride ?: timeframe.yahooInterval
-        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$encoded?range=$range&interval=$interval&includePrePost=false"
+        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$encoded?range=$range&interval=$interval&includePrePost=true"
 
         val request = Request.Builder()
             .url(url)
@@ -210,8 +210,8 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
             val resolvedPrice = if (regularPrice.isFinite() && regularPrice > 0.0) regularPrice else rawBars.last().close
             val bars = if (timeframe.isIntraday && rawBars.isNotEmpty() && resolvedPrice > 0.0) {
                 val last = rawBars.last()
-                val drift = kotlin.math.abs(resolvedPrice - last.close) / last.close.coerceAtLeast(0.01)
-                if (drift in 0.00001..0.05) {
+                val drift = kotlin.math.abs(resolvedPrice - last.close) / last.close.coerceAtLeast(1e-7)
+                if (drift in 0.000001..0.05) {
                     rawBars.dropLast(1) + last.copy(
                         close = resolvedPrice,
                         high = maxOf(last.high, resolvedPrice),
@@ -225,7 +225,7 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
             }
 
             HistoricalChartPayload(
-                symbol = displaySymbol.uppercase(),
+                symbol = displaySymbol.uppercase().substringAfter(':'),
                 regularMarketPrice = resolvedPrice,
                 previousClose = if (prevClose.isFinite() && prevClose > 0.0) prevClose else bars.first().open,
                 companyName = longName.ifBlank { displaySymbol },
@@ -240,11 +240,12 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
         val changePct = if (payload.previousClose > 0.0) {
             ((payload.regularMarketPrice - payload.previousClose) / payload.previousClose) * 100.0
         } else 0.0
+        val ac = com.example.data.model.detectAssetClass(payload.symbol, payload.exchangeName)
         return TradingViewQuote(
             symbol = payload.symbol,
             exchange = payload.exchangeName,
             companyName = payload.companyName,
-            sector = "Equities",
+            sector = ac.label,
             price = payload.regularMarketPrice,
             changePct = changePct,
             volume = last.volume,
@@ -264,7 +265,9 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
             high52w = payload.bars.maxOfOrNull { it.high },
             low52w = payload.bars.minOfOrNull { it.low },
             sentimentScore = (changePct * 5.0).toInt().coerceIn(-100, 100),
-            sentimentLabel = if (changePct >= 0.5) "Bullish" else if (changePct <= -0.5) "Bearish" else "Neutral"
+            sentimentLabel = if (changePct >= 0.5) "Bullish" else if (changePct <= -0.5) "Bearish" else "Neutral",
+            assetClass = ac,
+            tvTicker = com.example.data.model.toCanonicalTvTicker(payload.symbol, payload.exchangeName, ac)
         )
     }
 
@@ -278,18 +281,82 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
             "GRASIM", "INDUSINDBK", "CIPLA", "EICHERMOT", "APOLLOHOSP", "DIVISLAB", "BPCL"
         )
 
-        fun toYahooSymbol(symbol: String, exchange: String): String {
-            val clean = symbol.trim().uppercase()
-            val ex = exchange.trim().uppercase()
+        private val TV_TO_YAHOO_DIRECT = mapOf(
+            // Equity & Index Futures
+            "ES1!" to "ES=F", "NQ1!" to "NQ=F", "YM1!" to "YM=F", "RTY1!" to "RTY=F",
+            "VX1!" to "^VIX", "ZB1!" to "ZB=F", "ZN1!" to "ZN=F", "ZF1!" to "ZF=F",
+            // Commodities & Spot Metals/Energy
+            "GC1!" to "GC=F", "GOLD1!" to "GC=F", "XAUUSD" to "GC=F", "GOLD" to "GC=F",
+            "SI1!" to "SI=F", "SILVER1!" to "SI=F", "XAGUSD" to "SI=F", "SILVER" to "SI=F",
+            "CL1!" to "CL=F", "CRUDEOIL1!" to "CL=F", "CRUDEOIL" to "CL=F", "USOIL" to "CL=F", "WTICOUSD" to "CL=F",
+            "BZ1!" to "BZ=F", "UKOIL" to "BZ=F", "BCOUSD" to "BZ=F", "BRENT" to "BZ=F",
+            "NG1!" to "NG=F", "NATURALGAS1!" to "NG=F", "NGAS" to "NG=F", "NATGASUSD" to "NG=F",
+            "HG1!" to "HG=F", "COPPER" to "HG=F", "XCUUSD" to "HG=F",
+            "PL1!" to "PL=F", "PLATINUM" to "PL=F", "PA1!" to "PA=F", "PALLADIUM" to "PA=F",
+            "ZC1!" to "ZC=F", "CORN" to "ZC=F", "ZW1!" to "ZW=F", "WHEAT" to "ZW=F",
+            "ZS1!" to "ZS=F", "SOYBEAN" to "ZS=F", "KC1!" to "KC=F", "SB1!" to "SB=F", "CC1!" to "CC=F",
+            // Indices
+            "SPX" to "^GSPC", "US500" to "^GSPC", "SP500" to "^GSPC",
+            "NDX" to "^NDX", "NAS100" to "^NDX", "IXIC" to "^IXIC",
+            "DJI" to "^DJI", "US30" to "^DJI", "RUT" to "^RUT", "US2000" to "^RUT",
+            "VIX" to "^VIX", "DXY" to "DX-Y.NYB",
+            "NIFTY" to "^NSEI", "NIFTY50" to "^NSEI", "BANKNIFTY" to "^NSEBANK",
+            "SENSEX" to "^BSESN", "INDIAVIX" to "^INDIAVIX", "CNX500" to "^CRSLDX",
+            "UKX" to "^FTSE", "FTSE" to "^FTSE", "DAX" to "^GDAXI", "GER40" to "^GDAXI",
+            "NI225" to "^N225", "JP225" to "^N225", "HSI" to "^HSI"
+        )
+
+        fun toYahooSymbol(symbol: String, exchange: String = ""): String {
+            val raw = symbol.trim().uppercase()
+            val ex = (if (raw.contains(':') && exchange.isBlank()) raw.substringBefore(':') else exchange).trim().uppercase()
+            val clean = raw.substringAfter(':')
+
+            TV_TO_YAHOO_DIRECT[clean]?.let { return it }
+
+            if (clean.contains('.') && (
+                    clean.endsWith(".NS") || clean.endsWith(".BO") || clean.endsWith(".L") ||
+                        clean.endsWith(".TO") || clean.endsWith(".AX") || clean.endsWith(".DE") ||
+                        clean.endsWith(".PA") || clean.endsWith(".T") || clean.endsWith(".HK")
+                    )
+            ) {
+                return clean
+            }
+
+            // Generic continuous futures like CL1!, GC2!, ES1!
+            if (clean.matches(Regex("[A-Z0-9]{1,5}[12]!"))) {
+                val root = clean.dropLast(2)
+                return "$root=F"
+            }
+
+            // Asset-class aware mapping
+            val ac = com.example.data.model.detectAssetClass(clean, ex)
+            if (ac == com.example.data.model.AssetClass.CRYPTO) {
+                return when {
+                    clean.endsWith("-USD") || clean.endsWith("-INR") -> clean
+                    clean.endsWith("USDT") -> "${clean.removeSuffix("USDT")}-USD"
+                    clean.endsWith("USDC") -> "${clean.removeSuffix("USDC")}-USD"
+                    clean.endsWith("BUSD") -> "${clean.removeSuffix("BUSD")}-USD"
+                    clean.endsWith("USD") -> "${clean.removeSuffix("USD")}-USD"
+                    clean.endsWith("INR") -> "${clean.removeSuffix("INR")}-INR"
+                    else -> "$clean-USD"
+                }
+            }
+            if (ac == com.example.data.model.AssetClass.FOREX) {
+                val pair = clean.removeSuffix("=X")
+                return "$pair=X"
+            }
+
             val base = clean.replace('.', '-')
             return when {
-                clean.contains('.') && (clean.endsWith(".NS") || clean.endsWith(".BO") || clean.endsWith(".L") || clean.endsWith(".TO") || clean.endsWith(".AX") || clean.endsWith(".DE")) -> clean
-                ex == "NSE" -> "$clean.NS"
-                ex == "BSE" -> "$clean.BO"
+                ex == "NSE" || ex == "NSI" -> "$clean.NS"
+                ex == "BSE" || ex == "BOM" -> "$clean.BO"
                 ex == "LSE" -> "$clean.L"
                 ex == "TSX" -> "$clean.TO"
                 ex == "ASX" -> "$clean.AX"
                 ex == "XETR" || ex == "FWB" -> "$clean.DE"
+                ex == "EURONEXT" -> "$clean.PA"
+                ex == "TSE" -> "$clean.T"
+                ex == "HKEX" -> "$clean.HK"
                 ex.isBlank() && clean in KNOWN_NSE_SYMBOLS -> "$clean.NS"
                 else -> base
             }

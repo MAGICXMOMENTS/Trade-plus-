@@ -26,12 +26,16 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.util.Locale
 
 class AiForecastRepository {
+
+    private val appCheckRecoveryMutex = Mutex()
 
     private val agentForecastSchema by lazy {
         Schema.obj(
@@ -222,13 +226,28 @@ class AiForecastRepository {
         var successes = outcomes.mapNotNull { it.getOrNull() }
         if (successes.isEmpty()) {
             val firstErr = outcomes.firstNotNullOfOrNull { it.exceptionOrNull() }
-            if (firstErr != null && isAppCheckError(firstErr) && tryRecoverWithRecaptchaFallback()) {
-                val retryOutcomes = runAllPredictors()
-                val retrySuccesses = retryOutcomes.mapNotNull { it.getOrNull() }
-                if (retrySuccesses.isNotEmpty()) {
-                    successes = retrySuccesses
+            if (firstErr != null && isAppCheckError(firstErr)) {
+                val recovery = tryRecoverWithRecaptchaFallback()
+                if (recovery.isSuccess) {
+                    val retryOutcomes = runAllPredictors()
+                    val retrySuccesses = retryOutcomes.mapNotNull { it.getOrNull() }
+                    if (retrySuccesses.isNotEmpty()) {
+                        successes = retrySuccesses
+                    } else {
+                        val retryErr = retryOutcomes.firstNotNullOfOrNull { it.exceptionOrNull() } ?: firstErr
+                        if (isAppCheckError(retryErr)) {
+                            restoreDebugAppCheckProvider()
+                        }
+                        throw retryErr
+                    }
                 } else {
-                    restoreDebugAppCheckProvider()
+                    val fallbackMsg = recovery.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                    if (fallbackMsg != null && !fallbackMsg.contains("Launch debug token", ignoreCase = true)) {
+                        throw IllegalStateException(
+                            "${firstErr.localizedMessage ?: "Firebase App Check token is invalid."} (reCAPTCHA fallback: $fallbackMsg)",
+                            firstErr
+                        )
+                    }
                     throw firstErr
                 }
             } else {
@@ -445,16 +464,30 @@ class AiForecastRepository {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (accumulated.isBlank() && isAppCheckError(e) && tryRecoverWithRecaptchaFallback()) {
-                try {
-                    executeStream()
-                    return@flow
-                } catch (retryErr: CancellationException) {
-                    throw retryErr
-                } catch (retryErr: Exception) {
-                    restoreDebugAppCheckProvider()
-                    Log.e(TAG, "Portfolio risk audit failed after reCAPTCHA fallback", retryErr)
-                    throw e
+            if (accumulated.isBlank() && isAppCheckError(e)) {
+                val recovery = tryRecoverWithRecaptchaFallback()
+                if (recovery.isSuccess) {
+                    try {
+                        executeStream()
+                        return@flow
+                    } catch (retryErr: CancellationException) {
+                        throw retryErr
+                    } catch (retryErr: Exception) {
+                        if (isAppCheckError(retryErr)) {
+                            restoreDebugAppCheckProvider()
+                        }
+                        Log.e(TAG, "Portfolio risk audit failed after reCAPTCHA fallback", retryErr)
+                        throw retryErr
+                    }
+                } else {
+                    val fallbackMsg = recovery.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
+                    Log.e(TAG, "Portfolio risk audit failed (App Check fallback: $fallbackMsg)", e)
+                    if (fallbackMsg != null && !fallbackMsg.contains("Launch debug token", ignoreCase = true)) {
+                        throw IllegalStateException(
+                            "${e.localizedMessage ?: "Firebase App Check token is invalid."} (reCAPTCHA fallback: $fallbackMsg)",
+                            e
+                        )
+                    }
                 }
             }
             Log.e(TAG, "Portfolio risk audit failed", e)
@@ -462,22 +495,23 @@ class AiForecastRepository {
         }
     }
 
-    private suspend fun tryRecoverWithRecaptchaFallback(): Boolean {
+    private suspend fun tryRecoverWithRecaptchaFallback(): Result<Unit> = appCheckRecoveryMutex.withLock {
         val appContext = try {
             FirebaseApp.getInstance().applicationContext
-        } catch (_: Throwable) {
-            return false
+        } catch (t: Throwable) {
+            return Result.failure(t)
         }
-        if (!tryActivateRecaptchaFallback(appContext)) return false
+        val activation = activateRecaptchaFallback(appContext)
+        if (activation.isFailure) return activation
         return try {
             FirebaseAppCheck.getInstance().getAppCheckToken(true).await()
-            true
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (t: Throwable) {
             Log.w(TAG, "reCAPTCHA App Check fallback token refresh failed: ${t.message}")
             restoreDebugAppCheckProvider()
-            false
+            Result.failure(t)
         }
     }
 
