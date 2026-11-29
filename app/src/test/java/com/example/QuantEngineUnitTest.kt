@@ -50,7 +50,58 @@ class QuantEngineUnitTest {
         assertTrue(res.fibLevels.swingHigh > res.fibLevels.swingLow)
         assertTrue(res.riskRewardRatio > 0.0)
         assertTrue(res.breakdown.size >= 10)
-        assertTrue(res.tradeMarkers.all { it.barIndex in bars.indices && it.price > 0.0 && it.reason.isNotBlank() })
+        assertTrue(
+            res.tradeMarkers.all {
+                it.barIndex in bars.indices &&
+                    it.price > 0.0 &&
+                    it.reason.isNotBlank() &&
+                    it.score in 40..99 &&
+                    (it.stopLossPrice == null || it.stopLossPrice > 0.0) &&
+                    (it.targetPrice == null || it.targetPrice > 0.0)
+            }
+        )
+    }
+
+    @Test
+    fun confluenceBuySellMarkers_detectTrendReversalsWithValidLevels() {
+        // Construct a synthetic 90-bar regime: downtrend -> strong volume accumulation reversal -> uptrend -> distribution drop
+        var price = 140.0
+        val bars = (0 until 90).map { i ->
+            val drift = when {
+                i < 30 -> -1.1
+                i < 60 -> +1.55
+                else -> -1.35
+            }
+            val open = price
+            val close = (price + drift).coerceAtLeast(20.0)
+            val high = maxOf(open, close) + 1.2
+            val low = minOf(open, close) - 1.0
+            val vol = if (i in 29..36 || i in 59..66) 3_500_000L else 1_200_000L
+            price = close
+            OhlcvBar(
+                timestampSec = 1_700_000_000L + i * 86_400L,
+                open = open,
+                high = high,
+                low = low,
+                close = close,
+                volume = vol
+            )
+        }
+        val res = TechnicalIndicatorEngine.analyze("REV", bars)
+        assertTrue(res.tradeMarkers.isNotEmpty())
+        assertTrue(res.tradeMarkers.any { it.isBuy })
+        assertTrue(res.tradeMarkers.any { !it.isBuy })
+        res.tradeMarkers.forEach { m ->
+            val sl = m.stopLossPrice!!
+            val tp = m.targetPrice!!
+            if (m.isBuy) {
+                assertTrue(sl < m.price)
+                assertTrue(tp > m.price)
+            } else {
+                assertTrue(sl > m.price)
+                assertTrue(tp < m.price)
+            }
+        }
     }
 
     @Test
@@ -166,6 +217,184 @@ class QuantEngineUnitTest {
             profile = com.example.data.model.RiskProfile()
         )
         assertTrue(zeroTriggered.isEmpty())
+    }
+
+    @Test
+    fun autoTrendlinesFibonacciPatternsAndBotsProduceValidStructure() {
+        // Double-bottom + rising support + breakout regime
+        val bars = (0 until 95).map { i ->
+            val base = when {
+                i < 25 -> 130.0 - i * 0.85
+                i < 42 -> 109.0 + (i - 25) * 0.9
+                i < 58 -> 124.0 - (i - 42) * 0.92
+                i < 78 -> 109.5 + (i - 58) * 0.78
+                else -> 125.0 + (i - 78) * 1.1
+            }
+            val open = base
+            val close = base + (if (i >= 58) 0.65 else -0.25)
+            val high = maxOf(open, close) + 1.15
+            val low = minOf(open, close) - 1.05
+            OhlcvBar(
+                timestampSec = 1_700_000_000L + i * 900L,
+                open = open,
+                high = high,
+                low = low,
+                close = close,
+                volume = if (i > 76) 3_200_000L else 1_400_000L
+            )
+        }
+
+        val tech = TechnicalIndicatorEngine.analyze("TCS", bars, currencySymbol = "₹", isIntraday = true)
+        val structure = tech.structureAnalysis
+        assertTrue(structure != null)
+        structure!!
+
+        // Auto Trendlines
+        assertTrue(structure.trendlines.isNotEmpty())
+        structure.trendlines.forEach { tl ->
+            assertTrue(tl.start.barIndex in bars.indices)
+            assertTrue(tl.end.barIndex in bars.indices)
+            assertTrue(tl.end.barIndex > tl.start.barIndex)
+            assertTrue(tl.projectedCurrentPrice > 0.0)
+            assertTrue(tl.touches >= 1)
+        }
+
+        // Auto-Anchored Fibonacci
+        val autoFib = structure.autoFibonacci
+        assertTrue(autoFib != null)
+        autoFib!!
+        assertTrue(autoFib.swingHigh > autoFib.swingLow)
+        assertTrue(autoFib.level500 in autoFib.swingLow..autoFib.swingHigh)
+        assertTrue(autoFib.level618 in autoFib.swingLow..autoFib.swingHigh)
+        assertTrue(autoFib.activeZoneLabel.isNotBlank())
+
+        // Pattern Recognition with Historical Odds + Pattern Bots
+        assertTrue(structure.patterns.isNotEmpty())
+        structure.patterns.forEach { pat ->
+            assertTrue(pat.name.isNotBlank())
+            assertTrue(pat.historicalWinRatePct in 1..99)
+            assertTrue(pat.confidencePct in 1..99)
+            assertTrue(pat.historicalMatches >= pat.historicalWins)
+        }
+        assertTrue(structure.patternBots.isNotEmpty())
+        structure.patternBots.forEach { bot ->
+            assertTrue(bot.entryPrice > 0.0)
+            assertTrue(bot.stopLossPrice > 0.0)
+            assertTrue(bot.targetPrice > 0.0)
+            assertTrue(bot.confidencePct in 1..99)
+        }
+    }
+
+    @Test
+    fun intradayScannerEvaluatesValidEntryStopAndRiskReward() {
+        val bars = generateDeterministicUptrendBars(80).mapIndexed { idx, b ->
+            b.copy(timestampSec = 1_710_000_000L + idx * 300L)
+        }
+        val quote = sampleQuote("RELIANCE", "NSE", price = bars.last().close, tvRecommendAll = 0.52, tvRsi = 58.0)
+
+        val setup = com.example.quant.IntradayScannerEngine.evaluateTicker(
+            symbol = "RELIANCE",
+            exchange = "NSE",
+            companyName = "Reliance Industries",
+            timeframe = com.example.data.model.ChartTimeframe.MIN5,
+            bars = bars,
+            quote = quote
+        )
+
+        assertTrue(setup != null)
+        setup!!
+        assertEquals("RELIANCE", setup.symbol)
+        assertEquals("₹", setup.currencySymbol)
+        assertTrue(setup.entryLow <= setup.entryHigh)
+        assertTrue(setup.riskRewardRatio > 0.0)
+        assertTrue(setup.confluenceScore in 0..100)
+        if (setup.isBullishSetup) {
+            assertTrue(setup.stopLossPrice < setup.currentPrice)
+            assertTrue(setup.takeProfit1 > setup.currentPrice)
+        } else {
+            assertTrue(setup.stopLossPrice > setup.currentPrice)
+            assertTrue(setup.takeProfit1 < setup.currentPrice)
+        }
+    }
+
+    @Test
+    fun institutionalQuantEngineValidatesAllModulesAndCalibration() {
+        val bars = generateDeterministicUptrendBars(130)
+        val benchBars = generateDeterministicUptrendBars(130).map { b ->
+            b.copy(close = b.close * 18.5, open = b.open * 18.5, high = b.high * 18.5, low = b.low * 18.5)
+        }
+        val tech = TechnicalIndicatorEngine.analyze("NVDA", bars, currencySymbol = "$")
+        val rl = RlTradingAgent.evaluatePolicy("NVDA", bars, tech)
+        val pred = PredictionEngine.predict(
+            symbol = "NVDA",
+            bars = bars,
+            tech = tech,
+            rl = rl,
+            currencySymbol = "$",
+            benchmark = com.example.quant.BenchmarkSnapshot(
+                benchmarkSymbol = "^GSPC",
+                benchmarkBars = benchBars,
+                benchmarkChangePct = 0.85,
+                vixSymbol = "^VIX",
+                vixLevel = 16.4,
+                vixChangePct = -3.2
+            )
+        )
+
+        val inst = pred.institutionalReport
+        assertTrue(inst != null)
+        inst!!
+
+        // 1. Triple-Barrier probabilities & barrier ordering
+        val tb = inst.tripleBarrier
+        assertEquals(100, tb.tpFirstProbPct + tb.timeExpiryProbPct + tb.slFirstProbPct)
+        assertTrue(tb.stopLossPrice < tech.currentPrice)
+        assertTrue(tb.takeProfitPrice > tech.currentPrice)
+        assertTrue(tb.historicalSampleCount >= 20)
+
+        // 2. Meta-Labeling & Calibrated Probabilities
+        assertTrue(inst.metaLabel.metaPassProbabilityPct in 10..95)
+        assertTrue(inst.calibratedUpProbPct in 14..86)
+        assertEquals(4, inst.stackedModels.size)
+        assertTrue(inst.stackedModels.any { it.modelFamily == "Echo State Reservoir" })
+
+        // 3. Fractional Diff & Volume-Clock Microstructure
+        assertEquals(0.40, inst.features.fractionalDiffD, 0.001)
+        assertTrue(inst.features.stationarityScore in 40..99)
+        assertTrue(inst.features.volumeClockBarCount >= 1)
+        assertTrue(inst.features.liquidityToxicityScore in 5..98)
+
+        // 4. CPCV + Purging + Embargo + MDA
+        assertEquals(5, inst.cpcv.numSplits)
+        assertTrue(inst.cpcv.purgeBars >= 2)
+        assertTrue(inst.cpcv.embargoBars >= 2)
+        assertTrue(inst.cpcv.outOfSampleHitRatePct in 30..90)
+
+        // 5. Cross-Asset Correlation & XAI
+        assertEquals("^GSPC", inst.crossAsset.benchmarkSymbol)
+        assertTrue(inst.crossAsset.correlationToBenchmark > 0.5)
+        assertTrue(inst.xaiAttributions.isNotEmpty())
+        assertTrue(inst.probabilityHeadline.isNotBlank())
+
+        // 6. Signal Processing (Kalman, Hurst, Sample Entropy, Wavelets, Fourier Cycle)
+        val sp = inst.signalProcessing
+        assertTrue(sp != null)
+        sp!!
+        assertTrue(sp.kalmanFairValue > 0.0)
+        assertTrue(sp.hurstExponent in 0.20..0.85)
+        assertTrue(sp.waveletTrendEnergyPct in 10..92)
+        assertTrue(sp.dominantCyclePeriodBars >= 5)
+
+        // 7. Stochastic Tail-Risk, Granger Lead, Wasserstein Shift & Split-Conformal Interval
+        val sc = inst.stochasticAndCausal
+        assertTrue(sc != null)
+        sc!!
+        assertTrue(sc.garchAnnualizedVolPct > 0.0)
+        assertTrue(sc.conformalLowPrice < tech.currentPrice)
+        assertTrue(sc.conformalHighPrice > tech.currentPrice)
+        assertTrue(sc.mcCvar95Pct >= sc.mcVar95Pct)
+        assertTrue(sc.grangerBenchmarkLeadScore in 0..99)
+        assertTrue(sc.wassersteinShiftScore > 0.0)
     }
 }
 

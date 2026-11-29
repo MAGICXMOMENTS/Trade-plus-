@@ -185,7 +185,7 @@ class ExampleUnitTest {
         agentId = "tech_strategist",
         agentName = "AI Technical Strategist",
         specialty = "Chart Structure",
-        weight = 0.34,
+        weight = 0.26,
         shortTermBias = "Bullish",
         mediumTermBias = "Uptrend",
         directionVote = com.example.data.model.PredictionDirectionVote.BULLISH,
@@ -204,9 +204,9 @@ class ExampleUnitTest {
       ),
       com.example.quant.AiPredictorOutput(
         agentId = "quant_rl_analyst",
-        agentName = "AI Quant & RL Analyst",
-        specialty = "Probability Math",
-        weight = 0.26,
+        agentName = "AI Quant, Reservoir & RL",
+        specialty = "4-Model Stack & RL",
+        weight = 0.22,
         shortTermBias = "Constructive",
         mediumTermBias = "Positive Edge",
         directionVote = com.example.data.model.PredictionDirectionVote.BULLISH,
@@ -216,18 +216,39 @@ class ExampleUnitTest {
         targetLow = 126.0,
         targetBase = 144.0,
         targetHigh = 155.0,
-        keySignal = "Positive Sharpe & Q(Long)",
-        thesis = "Walk-forward expectancy remains positive.",
+        keySignal = "Positive Sharpe & Reservoir Up",
+        thesis = "Walk-forward expectancy & ESN readout remain positive.",
         catalysts = listOf("Strong Sharpe > 1.0"),
         riskFactors = listOf("ATR volatility spike"),
         entryExitGuidance = "Scale with ATR stops.",
         riskManagementAdvice = "Risk 1.5% max."
       ),
       com.example.quant.AiPredictorOutput(
+        agentId = "econometric_causal_analyst",
+        agentName = "AI Econometric & Causal",
+        specialty = "Kalman, Hurst, GARCH & CVaR",
+        weight = 0.18,
+        shortTermBias = "Persistent Up",
+        mediumTermBias = "Constructive",
+        directionVote = com.example.data.model.PredictionDirectionVote.BULLISH,
+        upProbabilityPct = 63,
+        confidencePercent = 74,
+        sentimentScore = 44,
+        targetLow = 127.0,
+        targetBase = 142.5,
+        targetHigh = 152.0,
+        keySignal = "Hurst > 0.57 Persistent Trend",
+        thesis = "Kalman innovation stays positive inside conformal envelope.",
+        catalysts = listOf("Low Wasserstein drift"),
+        riskFactors = listOf("Hawkes burst spike"),
+        entryExitGuidance = "Track Kalman fair-value slope.",
+        riskManagementAdvice = "Monitor 95% CVaR tail limit."
+      ),
+      com.example.quant.AiPredictorOutput(
         agentId = "risk_sentinel",
         agentName = "AI Macro & Risk Sentinel",
         specialty = "Downside Guard",
-        weight = 0.22,
+        weight = 0.18,
         shortTermBias = "Cautious",
         mediumTermBias = "Range",
         directionVote = com.example.data.model.PredictionDirectionVote.NEUTRAL,
@@ -256,14 +277,19 @@ class ExampleUnitTest {
       currencySymbol = "$"
     )
 
-    assertEquals(4, result.agentPredictions.size)
+    assertEquals(5, result.agentPredictions.size)
     assertEquals(1.0, result.agentPredictions.sumOf { it.weight }, 0.001)
     assertTrue(result.projectedTargetLow <= result.projectedTargetBase)
     assertTrue(result.projectedTargetBase <= result.projectedTargetHigh)
     assertTrue(result.consensusVerdict.contains("BULLISH"))
     assertTrue(result.agreementPercent in 25..99)
-    assertTrue(result.bullishVotes >= 2)
+    assertTrue(result.bullishVotes >= 3)
     assertTrue(result.ensembleSpreadPct >= 0.0)
     assertTrue(result.comparisonSummary.contains("spread"))
+    assertNotNull(result.conformalLowPrice)
+    assertNotNull(result.conformalHighPrice)
+    assertTrue(result.conformalLowPrice!! < quote.price)
+    assertTrue(result.conformalHighPrice!! > quote.price)
+    assertTrue(result.tailRiskCvarNote.contains("CVaR"))
   }
 }

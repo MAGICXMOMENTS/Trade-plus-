@@ -21,9 +21,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        enableEdgeToEdge()
-        // Configure App Check with launch intent before ViewModels; no-ops safely if Firebase config is missing.
+        // Configure App Check with launch intent before any UI, ViewModels, or Firebase operations.
         configureAppCheck(this, intent)
+        enableEdgeToEdge()
         extractNotificationTarget(intent)
 
         setContent {
@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        configureAppCheck(this, intent)
         extractNotificationTarget(intent)
     }
 

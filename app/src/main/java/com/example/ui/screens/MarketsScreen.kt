@@ -42,21 +42,26 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.model.AlertType
+import com.example.data.model.ChartTimeframe
 import com.example.data.model.TradingViewQuote
 import com.example.data.model.UiState
 import com.example.data.remote.currencyFor
 import com.example.data.remote.isIndianStock
 import com.example.ui.components.ErrorCard
+import com.example.ui.components.LiveIntradayScannerSection
 import com.example.ui.components.LoadingCard
 import com.example.ui.components.SentimentBar
 import com.example.ui.theme.AiCyan
@@ -74,6 +79,7 @@ import com.example.ui.theme.TerminalSurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.TradePulseViewModel
+import com.example.worker.AlertMonitorScheduler
 import java.util.Locale
 
 private enum class MarketFilter(val label: String) {
@@ -106,12 +112,22 @@ private val QuickStockPresets = listOf(
 @Composable
 fun MarketsScreen(
     viewModel: TradePulseViewModel,
-    onOpenStock: (symbol: String, exchange: String) -> Unit
+    onOpenStock: (symbol: String, exchange: String, timeframe: ChartTimeframe?) -> Unit
 ) {
+    val context = LocalContext.current
     val quotesUi by viewModel.marketQuotesState.collectAsStateWithLifecycle()
     val watchlistUi by viewModel.watchlistState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val searchUi by viewModel.searchResultsState.collectAsStateWithLifecycle()
+    val intradayScanUi by viewModel.intradayScanState.collectAsStateWithLifecycle()
+    val scannerTimeframe by viewModel.scannerTimeframe.collectAsStateWithLifecycle()
+    val isLiveScannerEnabled by viewModel.isLiveScannerEnabled.collectAsStateWithLifecycle()
+    val lastScannerUpdatedMs by viewModel.lastScannerUpdatedMs.collectAsStateWithLifecycle()
+
+    DisposableEffect(Unit) {
+        viewModel.startLiveIntradayScanner()
+        onDispose { viewModel.stopLiveIntradayScanner() }
+    }
 
     var selectedFilter by remember { mutableStateOf(MarketFilter.ALL) }
 
@@ -196,7 +212,7 @@ fun MarketsScreen(
                             AssistChip(
                                 onClick = {
                                     viewModel.onSearchQueryChanged("")
-                                    onOpenStock(sym, exch)
+                                    onOpenStock(sym, exch, null)
                                 },
                                 label = { Text(if (isInd) "$sym (NSE)" else sym) },
                                 colors = AssistChipDefaults.assistChipColors(
@@ -235,7 +251,7 @@ fun MarketsScreen(
                                         .fillMaxWidth()
                                         .clickable {
                                             viewModel.onSearchQueryChanged("")
-                                            onOpenStock(hit.symbol, hit.exchange)
+                                            onOpenStock(hit.symbol, hit.exchange, null)
                                         }
                                         .testTag("search_result_${hit.symbol}")
                                 ) {
@@ -322,6 +338,30 @@ fun MarketsScreen(
                     }
                 }
 
+                item {
+                    LiveIntradayScannerSection(
+                        scanState = intradayScanUi,
+                        selectedTimeframe = scannerTimeframe,
+                        isLiveEnabled = isLiveScannerEnabled,
+                        lastUpdatedMs = lastScannerUpdatedMs,
+                        onSelectTimeframe = { tf -> viewModel.selectScannerTimeframe(tf) },
+                        onToggleLive = { viewModel.toggleLiveScanner() },
+                        onManualRefresh = { viewModel.refreshIntradayScanner(forceRefresh = true) },
+                        onOpenSetupChart = { setup ->
+                            onOpenStock(setup.symbol, setup.exchange, setup.timeframe)
+                        },
+                        onCreateStopAlert = { setup ->
+                            viewModel.addRiskAlert(
+                                symbol = setup.symbol,
+                                alertType = AlertType.STOP_LOSS,
+                                thresholdValue = setup.stopLossPrice,
+                                notes = "Intraday ${setup.timeframe.label} ${setup.signalLabel} SL"
+                            )
+                            AlertMonitorScheduler.runImmediateCheck(context, forceNotify = false)
+                        }
+                    )
+                }
+
                 when (val qState = quotesUi) {
                     is UiState.Loading -> item { LoadingCard("Collecting live TradingView US & India NSE telemetry...") }
                     is UiState.Error -> item {
@@ -356,7 +396,7 @@ fun MarketsScreen(
                                             items(scopedSuggestions, key = { "sug_${it.quote.exchange}_${it.quote.symbol}" }) { item ->
                                                 MarketSuggestionCard(
                                                     suggestion = item,
-                                                    onClick = { onOpenStock(item.quote.symbol, item.quote.exchange) }
+                                                    onClick = { onOpenStock(item.quote.symbol, item.quote.exchange, null) }
                                                 )
                                             }
                                         }
@@ -409,7 +449,7 @@ fun MarketsScreen(
                                             quote.sector
                                         )
                                     },
-                                    onClick = { onOpenStock(quote.symbol, quote.exchange) }
+                                    onClick = { onOpenStock(quote.symbol, quote.exchange, null) }
                                 )
                             }
                         }

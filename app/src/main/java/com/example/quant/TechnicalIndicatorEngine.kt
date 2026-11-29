@@ -361,7 +361,22 @@ object TechnicalIndicatorEngine {
             ema21Series = ema21Series,
             rsiSeries = rsiSeries,
             macdHistSeries = macdHistSeries,
-            supertrendBullSeries = supertrendBullSeries
+            supertrendBullSeries = supertrendBullSeries,
+            ema50Series = ema50Series,
+            vwapSeries = vwapSeries,
+            adxSeries = adxSeries,
+            atrSeries = atrSeries,
+            stochKSeries = stochKSeries,
+            squeezeMomSeries = squeezeMomSeries,
+            supertrendSeries = supertrendSeries
+        )
+
+        val structureAnalysis = ChartPatternAndTrendEngine.analyze(
+            bars = bars,
+            atrSeries = atrSeries,
+            squeezeMomentumSeries = squeezeMomSeries,
+            squeezeOnSeries = squeezeOnSeries,
+            currencySymbol = currencySymbol
         )
 
         return TechnicalAnalysisResult(
@@ -427,7 +442,8 @@ object TechnicalIndicatorEngine {
             riskRewardRatio = rrRatio,
             compositeScore = finalScore,
             signalTier = tier,
-            breakdown = breakdown
+            breakdown = breakdown,
+            structureAnalysis = structureAnalysis
         )
     }
 
@@ -844,68 +860,284 @@ object TechnicalIndicatorEngine {
         ema21Series: List<Double?>,
         rsiSeries: List<Double?>,
         macdHistSeries: List<Double?>,
-        supertrendBullSeries: List<Boolean?>
+        supertrendBullSeries: List<Boolean?>,
+        ema50Series: List<Double?> = emptyList(),
+        vwapSeries: List<Double?> = emptyList(),
+        adxSeries: List<Double?> = emptyList(),
+        atrSeries: List<Double?> = emptyList(),
+        stochKSeries: List<Double?> = emptyList(),
+        squeezeMomSeries: List<Double?> = emptyList(),
+        supertrendSeries: List<Double?> = emptyList()
     ): List<ChartTradeMarker> {
-        if (bars.size < 6) return emptyList()
+        if (bars.size < 8) return emptyList()
+
         val markers = mutableListOf<ChartTradeMarker>()
-        var lastBuyIdx = -10
-        var lastSellIdx = -10
+        val minSpacing = max(3, bars.size / 32)
+        val sameSideCooldown = max(7, bars.size / 14)
+
+        var lastPositionIsLong: Boolean? = null
+        var lastMarkerIdx = -100
+        var lastMarkerPrice = 0.0
+
+        data class Candidate(
+            val index: Int,
+            val isBuy: Boolean,
+            val score: Int,
+            val reason: String,
+            val entryPrice: Double,
+            val slPrice: Double,
+            val tpPrice: Double
+        )
+
+        var bestFallback: Candidate? = null
 
         for (i in 2 until bars.size) {
+            val bar = bars[i]
+            val prevBar = bars[i - 1]
+
+            // Rolling 20-bar baseline volume (up to i-1 to avoid self-dilution)
+            val volStart = max(0, i - 20)
+            var volSum = 0.0
+            var volCount = 0
+            for (vIdx in volStart until i) {
+                volSum += bars[vIdx].volume.toDouble()
+                volCount++
+            }
+            val avgVol = if (volCount > 0) (volSum / volCount).coerceAtLeast(1.0) else bar.volume.toDouble().coerceAtLeast(1.0)
+            val volRatio = bar.volume.toDouble() / avgVol
+
             val stPrev = supertrendBullSeries.getOrNull(i - 1)
             val stCur = supertrendBullSeries.getOrNull(i)
+            val stVal = supertrendSeries.getOrNull(i)
             val e9Prev = ema9Series.getOrNull(i - 1)
             val e9Cur = ema9Series.getOrNull(i)
             val e21Prev = ema21Series.getOrNull(i - 1)
             val e21Cur = ema21Series.getOrNull(i)
+            val e50Prev = ema50Series.getOrNull(i - 1)
+            val e50Cur = ema50Series.getOrNull(i)
+            val vwapPrev = vwapSeries.getOrNull(i - 1)
+            val vwapCur = vwapSeries.getOrNull(i)
             val rsiPrev = rsiSeries.getOrNull(i - 1)
             val rsiCur = rsiSeries.getOrNull(i)
-            val macdH = macdHistSeries.getOrNull(i)
+            val stochPrev = stochKSeries.getOrNull(i - 1)
+            val stochCur = stochKSeries.getOrNull(i)
+            val macdPrev = macdHistSeries.getOrNull(i - 1)
+            val macdCur = macdHistSeries.getOrNull(i)
+            val sqzPrev = squeezeMomSeries.getOrNull(i - 1)
+            val sqzCur = squeezeMomSeries.getOrNull(i)
+            val adxCur = adxSeries.getOrNull(i)
+            val atrLocal = (atrSeries.getOrNull(i) ?: ((bar.high - bar.low).coerceAtLeast(bar.close * 0.015)))
+                .coerceAtLeast(bar.close * 0.004)
 
+            val barRange = (bar.high - bar.low).coerceAtLeast(1e-6)
+            val bodyFrac = abs(bar.close - bar.open) / barRange
+            val closeLoc = (bar.close - bar.low) / barRange
+
+            // --- Primary Structural Triggers ---
             val stFlipBuy = stPrev == false && stCur == true
-            val emaCrossBuy = e9Prev != null && e9Cur != null && e21Prev != null && e21Cur != null &&
-                e9Prev <= e21Prev && e9Cur > e21Cur && (macdH == null || macdH >= 0.0) && (rsiCur == null || rsiCur < 70.0)
-            val rsiBounceBuy = rsiPrev != null && rsiCur != null && rsiPrev < 33.0 && rsiCur >= 33.0 && bars[i].close > bars[i].open
-
             val stFlipSell = stPrev == true && stCur == false
-            val emaCrossSell = e9Prev != null && e9Cur != null && e21Prev != null && e21Cur != null &&
-                e9Prev >= e21Prev && e9Cur < e21Cur && (macdH == null || macdH <= 0.0)
-            val rsiRejectSell = rsiPrev != null && rsiCur != null && rsiPrev > 74.0 && rsiCur <= 74.0 && bars[i].close < bars[i].open
 
-            if ((stFlipBuy || emaCrossBuy || rsiBounceBuy) && (i - lastBuyIdx >= 4)) {
-                val reason = when {
-                    stFlipBuy -> "Supertrend Bullish Flip"
-                    emaCrossBuy -> "EMA 9/21 Golden Cross"
-                    else -> "RSI Oversold Reversal"
+            val emaCrossBuy = e9Prev != null && e9Cur != null && e21Prev != null && e21Cur != null &&
+                e9Prev <= e21Prev && e9Cur > e21Cur
+            val emaCrossSell = e9Prev != null && e9Cur != null && e21Prev != null && e21Cur != null &&
+                e9Prev >= e21Prev && e9Cur < e21Cur
+
+            val sqzCrossBuy = sqzPrev != null && sqzCur != null && sqzPrev <= 0.0 && sqzCur > 0.0
+            val sqzCrossSell = sqzPrev != null && sqzCur != null && sqzPrev >= 0.0 && sqzCur < 0.0
+
+            val vwapReclaim = vwapPrev != null && vwapCur != null &&
+                prevBar.close <= vwapPrev && bar.close > vwapCur && bar.close > bar.open && bodyFrac >= 0.38
+            val vwapReject = vwapPrev != null && vwapCur != null &&
+                prevBar.close >= vwapPrev && bar.close < vwapCur && bar.close < bar.open && bodyFrac >= 0.38
+
+            val oscBounceBuy = (
+                (rsiPrev != null && rsiCur != null && rsiPrev <= 35.0 && rsiCur > rsiPrev + 1.0) ||
+                    (stochPrev != null && stochCur != null && stochPrev <= 24.0 && stochCur > stochPrev + 3.0)
+                ) && bar.close >= bar.open && closeLoc >= 0.52
+
+            val oscRejectSell = (
+                (rsiPrev != null && rsiCur != null && rsiPrev >= 67.0 && rsiCur < rsiPrev - 1.0) ||
+                    (stochPrev != null && stochCur != null && stochPrev >= 78.0 && stochCur < stochPrev - 3.0)
+                ) && bar.close <= bar.open && closeLoc <= 0.48
+
+            // --- Score BULLISH Setup ---
+            var bullScore = 0
+            val bullReasons = mutableListOf<String>()
+            var bullTriggerCount = 0
+            if (stFlipBuy) { bullScore += 36; bullReasons += "Supertrend Flip"; bullTriggerCount++ }
+            if (emaCrossBuy) { bullScore += 28; bullReasons += "EMA 9/21 Cross"; bullTriggerCount++ }
+            if (sqzCrossBuy) { bullScore += 24; bullReasons += "Squeeze Breakout"; bullTriggerCount++ }
+            if (vwapReclaim) { bullScore += 20; bullReasons += "VWAP Reclaim"; bullTriggerCount++ }
+            if (oscBounceBuy) { bullScore += 22; bullReasons += "Oversold Reversal"; bullTriggerCount++ }
+
+            if (bullTriggerCount > 0) {
+                if (stCur == true && !stFlipBuy) bullScore += 10
+                if (e50Cur != null) {
+                    val e50Rising = e50Prev == null || e50Cur >= e50Prev * 0.9995
+                    if (bar.close > e50Cur && e50Rising) {
+                        bullScore += 14
+                    } else if (bar.close < e50Cur && !e50Rising && !oscBounceBuy) {
+                        bullScore -= 8
+                    }
                 }
+                if (macdCur != null) {
+                    val macdExpandingUp = macdPrev != null && macdCur > macdPrev
+                    if (macdCur > 0.0 && macdExpandingUp) {
+                        bullScore += 14
+                    } else if (macdExpandingUp) {
+                        bullScore += 8
+                    } else if (macdCur < 0.0 && !macdExpandingUp) {
+                        bullScore -= 8
+                    }
+                }
+                when {
+                    volRatio >= 1.35 -> { bullScore += 14; bullReasons += "Vol Surge" }
+                    volRatio >= 1.08 -> bullScore += 7
+                    volRatio < 0.70 -> bullScore -= 6
+                }
+                if (adxCur != null) {
+                    when {
+                        adxCur >= 20.0 -> bullScore += 10
+                        adxCur < 14.0 -> bullScore -= 8
+                    }
+                }
+                if (bar.close > bar.open && closeLoc >= 0.65) {
+                    bullScore += 8
+                } else if (bar.close < bar.open && closeLoc < 0.35 && !oscBounceBuy) {
+                    bullScore -= 10
+                }
+                if (rsiCur != null && rsiCur > 74.0) bullScore -= 14
+            }
+
+            // --- Score BEARISH Setup ---
+            var bearScore = 0
+            val bearReasons = mutableListOf<String>()
+            var bearTriggerCount = 0
+            if (stFlipSell) { bearScore += 36; bearReasons += "Supertrend Flip"; bearTriggerCount++ }
+            if (emaCrossSell) { bearScore += 28; bearReasons += "EMA 9/21 Cross"; bearTriggerCount++ }
+            if (sqzCrossSell) { bearScore += 24; bearReasons += "Squeeze Breakdown"; bearTriggerCount++ }
+            if (vwapReject) { bearScore += 20; bearReasons += "VWAP Rejection"; bearTriggerCount++ }
+            if (oscRejectSell) { bearScore += 22; bearReasons += "Overbought Rejection"; bearTriggerCount++ }
+
+            if (bearTriggerCount > 0) {
+                if (stCur == false && !stFlipSell) bearScore += 10
+                if (e50Cur != null) {
+                    val e50Falling = e50Prev == null || e50Cur <= e50Prev * 1.0005
+                    if (bar.close < e50Cur && e50Falling) {
+                        bearScore += 14
+                    } else if (bar.close > e50Cur && !e50Falling && !oscRejectSell) {
+                        bearScore -= 8
+                    }
+                }
+                if (macdCur != null) {
+                    val macdExpandingDown = macdPrev != null && macdCur < macdPrev
+                    if (macdCur < 0.0 && macdExpandingDown) {
+                        bearScore += 14
+                    } else if (macdExpandingDown) {
+                        bearScore += 8
+                    } else if (macdCur > 0.0 && !macdExpandingDown) {
+                        bearScore -= 8
+                    }
+                }
+                when {
+                    volRatio >= 1.35 -> { bearScore += 14; bearReasons += "Vol Surge" }
+                    volRatio >= 1.08 -> bearScore += 7
+                    volRatio < 0.70 -> bearScore -= 6
+                }
+                if (adxCur != null) {
+                    when {
+                        adxCur >= 20.0 -> bearScore += 10
+                        adxCur < 14.0 -> bearScore -= 8
+                    }
+                }
+                if (bar.close < bar.open && closeLoc <= 0.35) {
+                    bearScore += 8
+                } else if (bar.close > bar.open && closeLoc > 0.65 && !oscRejectSell) {
+                    bearScore -= 10
+                }
+                if (rsiCur != null && rsiCur < 28.0) bearScore -= 14
+            }
+
+            val finalBull = bullScore.coerceIn(0, 99)
+            val finalBear = bearScore.coerceIn(0, 99)
+            val pickBuy = when {
+                bullTriggerCount > 0 && finalBull >= finalBear -> true
+                bearTriggerCount > 0 -> false
+                else -> continue
+            }
+            val chosenScore = if (pickBuy) finalBull else finalBear
+            val chosenReasons = if (pickBuy) bullReasons else bearReasons
+            val reasonText = chosenReasons.take(2).joinToString(" + ").ifBlank {
+                if (pickBuy) "Bullish Confluence" else "Bearish Confluence"
+            }
+
+            val slPrice = if (pickBuy) {
+                val atrSl = (bar.close - 1.8 * atrLocal).coerceAtLeast(0.01)
+                if (stVal != null && stCur == true && stVal < bar.close && stVal > bar.close * 0.85) {
+                    max(atrSl, stVal)
+                } else atrSl
+            } else {
+                val atrSl = bar.close + 1.8 * atrLocal
+                if (stVal != null && stCur == false && stVal > bar.close && stVal < bar.close * 1.15) {
+                    min(atrSl, stVal)
+                } else atrSl
+            }
+            val tpPrice = if (pickBuy) {
+                bar.close + 2.6 * atrLocal
+            } else {
+                (bar.close - 2.6 * atrLocal).coerceAtLeast(0.01)
+            }
+
+            if (bestFallback == null || chosenScore > bestFallback.score) {
+                bestFallback = Candidate(i, pickBuy, chosenScore, reasonText, bar.close, slPrice, tpPrice)
+            }
+
+            val isOppositeOrInitial = lastPositionIsLong == null || lastPositionIsLong != pickBuy
+            val barGap = i - lastMarkerIdx
+            val requiredScore = if (isOppositeOrInitial) 50 else 68
+            val spacingOk = if (isOppositeOrInitial) {
+                barGap >= minSpacing || (chosenScore >= 76 && barGap >= 2)
+            } else {
+                barGap >= sameSideCooldown && abs(bar.close - lastMarkerPrice) >= atrLocal * 0.9
+            }
+
+            if (chosenScore >= requiredScore && spacingOk) {
                 markers.add(
                     ChartTradeMarker(
                         barIndex = i,
-                        timestampSec = bars[i].timestampSec,
-                        isBuy = true,
-                        price = bars[i].low,
-                        reason = reason
+                        timestampSec = bar.timestampSec,
+                        isBuy = pickBuy,
+                        price = bar.close,
+                        reason = reasonText,
+                        score = chosenScore,
+                        isStrong = chosenScore >= 68,
+                        stopLossPrice = slPrice,
+                        targetPrice = tpPrice
                     )
                 )
-                lastBuyIdx = i
-            } else if ((stFlipSell || emaCrossSell || rsiRejectSell) && (i - lastSellIdx >= 4)) {
-                val reason = when {
-                    stFlipSell -> "Supertrend Bearish Flip"
-                    emaCrossSell -> "EMA 9/21 Death Cross"
-                    else -> "RSI Overbought Rejection"
-                }
-                markers.add(
-                    ChartTradeMarker(
-                        barIndex = i,
-                        timestampSec = bars[i].timestampSec,
-                        isBuy = false,
-                        price = bars[i].high,
-                        reason = reason
-                    )
-                )
-                lastSellIdx = i
+                lastPositionIsLong = pickBuy
+                lastMarkerIdx = i
+                lastMarkerPrice = bar.close
             }
         }
+
+        if (markers.isEmpty() && bestFallback != null && bestFallback.score >= 42) {
+            val f = bestFallback
+            markers.add(
+                ChartTradeMarker(
+                    barIndex = f.index,
+                    timestampSec = bars[f.index].timestampSec,
+                    isBuy = f.isBuy,
+                    price = f.entryPrice,
+                    reason = f.reason,
+                    score = f.score,
+                    isStrong = f.score >= 68,
+                    stopLossPrice = f.slPrice,
+                    targetPrice = f.tpPrice
+                )
+            )
+        }
+
         return markers
     }
 

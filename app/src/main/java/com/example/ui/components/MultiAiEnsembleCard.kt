@@ -186,6 +186,23 @@ fun MultiAiEnsembleCard(
                         ConsensusTile("BULL CASE", "$currencySymbol${fmtMoney(forecast.projectedTargetHigh)}", BullEmerald, Modifier.weight(1f))
                     }
 
+                    if (forecast.conformalLowPrice != null && forecast.conformalHighPrice != null) {
+                        ConsensusTile(
+                            label = "SPLIT-CONFORMAL 80% INTERVAL",
+                            value = "$currencySymbol${fmtMoney(forecast.conformalLowPrice)} – $currencySymbol${fmtMoney(forecast.conformalHighPrice)}",
+                            color = AiCyan,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (forecast.tailRiskCvarNote.isNotBlank()) {
+                        Text(
+                            text = "Tail Risk: ${forecast.tailRiskCvarNote}",
+                            style = MonoNumericSmall,
+                            color = RiskAmber
+                        )
+                    }
+
                     if (forecast.recommendedAction.isNotBlank()) {
                         Surface(
                             color = AiCyanDim.copy(alpha = 0.45f),
@@ -366,6 +383,15 @@ fun CompactMultiAiComparisonStrip(
                 text = forecast.comparisonSummary,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
+            )
+        }
+
+        if (forecast.conformalLowPrice != null && forecast.conformalHighPrice != null) {
+            Text(
+                text = "Conformal 80% Band: $currencySymbol${fmtMoney(forecast.conformalLowPrice)}–$currencySymbol${fmtMoney(forecast.conformalHighPrice)}" +
+                    (if (forecast.tailRiskCvarNote.isNotBlank()) " • ${forecast.tailRiskCvarNote}" else ""),
+                style = MaterialTheme.typography.labelSmall,
+                color = AiCyan
             )
         }
 

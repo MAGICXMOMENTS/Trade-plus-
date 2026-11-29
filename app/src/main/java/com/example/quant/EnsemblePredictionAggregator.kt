@@ -42,7 +42,7 @@ object EnsemblePredictionAggregator {
         technicals: TechnicalAnalysisResult,
         rlPolicy: RlPolicyResult,
         quantPrediction: StrongPredictionResult,
-        weight: Double = 0.18
+        weight: Double = 0.16
     ): AiPredictorOutput {
         val price = quote.price.coerceAtLeast(0.01)
         val direction = when {
@@ -242,6 +242,19 @@ object EnsemblePredictionAggregator {
             ?: cloudPredictions.firstOrNull()?.riskManagementAdvice
             ?: "Risk ${riskProfile.defaultRiskPerTradePct}% per trade with stop-loss near $currencySymbol${fmt(technicals.stopLossLevel)}."
 
+        val stoch = quantPrediction.institutionalReport?.stochasticAndCausal
+        val tailNote = if (stoch != null) {
+            String.format(
+                Locale.US,
+                "95%% VaR -%.1f%% • CVaR -%.1f%% • GARCH %.1f%% Ann Vol • Jump Risk %d%% • W1 %.2fσ",
+                stoch.mcVar95Pct,
+                stoch.mcCvar95Pct,
+                stoch.garchAnnualizedVolPct,
+                stoch.jumpIntensityPct,
+                stoch.wassersteinShiftScore
+            )
+        } else ""
+
         return AiForecastResult(
             symbol = quote.symbol,
             shortTermBias = "$bestShortTerm ($finalUpProb% Up)",
@@ -265,7 +278,10 @@ object EnsemblePredictionAggregator {
             bearishVotes = bearishVotes,
             ensembleSpreadPct = spreadPct,
             comparisonSummary = comparisonSummary,
-            recommendedAction = unifiedAction
+            recommendedAction = unifiedAction,
+            conformalLowPrice = stoch?.conformalLowPrice,
+            conformalHighPrice = stoch?.conformalHighPrice,
+            tailRiskCvarNote = tailNote
         )
     }
 

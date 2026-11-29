@@ -8,6 +8,7 @@ import com.example.data.firebase.PortfolioRepository
 import com.example.data.model.AiForecastResult
 import com.example.data.model.AlertType
 import com.example.data.model.ChartTimeframe
+import com.example.data.model.IntradayScanSetup
 import com.example.data.model.Position
 import com.example.data.model.PositionStatus
 import com.example.data.model.RiskAlertRule
@@ -122,16 +123,103 @@ class TradePulseViewModel(
     private val _lastChartUpdatedMs = MutableStateFlow(0L)
     val lastChartUpdatedMs: StateFlow<Long> = _lastChartUpdatedMs.asStateFlow()
 
+    private val _scannerTimeframe = MutableStateFlow(ChartTimeframe.MIN5)
+    val scannerTimeframe: StateFlow<ChartTimeframe> = _scannerTimeframe.asStateFlow()
+
+    private val _intradayScanState = MutableStateFlow<UiState<List<IntradayScanSetup>>>(UiState.Idle)
+    val intradayScanState: StateFlow<UiState<List<IntradayScanSetup>>> = _intradayScanState.asStateFlow()
+
+    private val _isLiveScannerEnabled = MutableStateFlow(true)
+    val isLiveScannerEnabled: StateFlow<Boolean> = _isLiveScannerEnabled.asStateFlow()
+
+    private val _lastScannerUpdatedMs = MutableStateFlow(0L)
+    val lastScannerUpdatedMs: StateFlow<Long> = _lastScannerUpdatedMs.asStateFlow()
+
     private var searchJob: Job? = null
     private var intelligenceJob: Job? = null
     private var liveStreamJob: Job? = null
     private var liveStreamDesired = false
+    private var intradayScanJob: Job? = null
+    private var liveScannerJob: Job? = null
+    private var liveScannerDesired = false
     private var forecastJob: Job? = null
     private var auditJob: Job? = null
 
     init {
         refreshMarketData()
         loadStockIntelligence("NVDA", "NASDAQ", ChartTimeframe.M3)
+    }
+
+    fun selectScannerTimeframe(timeframe: ChartTimeframe) {
+        val valid = if (timeframe.isIntraday) timeframe else ChartTimeframe.MIN5
+        _scannerTimeframe.value = valid
+        refreshIntradayScanner(forceRefresh = true)
+    }
+
+    fun toggleLiveScanner() {
+        val next = !_isLiveScannerEnabled.value
+        _isLiveScannerEnabled.value = next
+        if (next && liveScannerDesired) {
+            startLiveIntradayScanner()
+        } else {
+            liveScannerJob?.cancel()
+        }
+    }
+
+    fun startLiveIntradayScanner() {
+        liveScannerDesired = true
+        if (_intradayScanState.value is UiState.Idle) {
+            refreshIntradayScanner(forceRefresh = true)
+        }
+        if (!_isLiveScannerEnabled.value) return
+        liveScannerJob?.cancel()
+        liveScannerJob = viewModelScope.launch {
+            while (isActive && liveScannerDesired && _isLiveScannerEnabled.value) {
+                delay(12_000L)
+                if (!isActive || !liveScannerDesired || !_isLiveScannerEnabled.value) break
+                refreshIntradayScanner(forceRefresh = true, silent = true)
+            }
+        }
+    }
+
+    fun stopLiveIntradayScanner() {
+        liveScannerDesired = false
+        liveScannerJob?.cancel()
+        liveScannerJob = null
+    }
+
+    fun refreshIntradayScanner(forceRefresh: Boolean = true, silent: Boolean = false) {
+        intradayScanJob?.cancel()
+        intradayScanJob = viewModelScope.launch {
+            if (!silent || _intradayScanState.value !is UiState.Success) {
+                if (_intradayScanState.value !is UiState.Success) {
+                    _intradayScanState.value = UiState.Loading
+                }
+            }
+            try {
+                val watchList = (watchlistState.value as? UiState.Success)?.data.orEmpty()
+                val watchPairs = watchList.map { it.symbol to it.exchange }
+                val setups = marketRepo.scanIntradaySetups(
+                    symbols = watchPairs,
+                    timeframe = _scannerTimeframe.value,
+                    quotesMap = _liveQuoteMap.value,
+                    forceRefresh = forceRefresh
+                )
+                if (setups.isNotEmpty()) {
+                    _intradayScanState.value = UiState.Success(setups)
+                    _lastScannerUpdatedMs.value = System.currentTimeMillis()
+                } else if (!silent || _intradayScanState.value !is UiState.Success) {
+                    _intradayScanState.value = UiState.Error("No live intraday bars available right now.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Intraday scanner error: ${e.message}")
+                if (!silent && _intradayScanState.value !is UiState.Success) {
+                    _intradayScanState.value = UiState.Error(e.localizedMessage ?: "Intraday scanner failed.")
+                }
+            }
+        }
     }
 
     fun refreshMarketData() {

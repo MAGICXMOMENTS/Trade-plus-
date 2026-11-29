@@ -251,6 +251,10 @@ fun ErrorCard(
                 )
             }
             if (isAppCheckError && debugToken != null) {
+                val projectId = remember(context) {
+                    val resId = context.resources.getIdentifier("project_id", "string", context.packageName)
+                    if (resId != 0) context.getString(resId) else "your Firebase project"
+                }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -260,7 +264,7 @@ fun ErrorCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Debug APK App Check Token (register in Firebase Console → App Check → Apps → Manage debug tokens):",
+                        text = "Debug APK App Check Token ($projectId • ${context.packageName} → App Check → Apps → Manage debug tokens):",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )

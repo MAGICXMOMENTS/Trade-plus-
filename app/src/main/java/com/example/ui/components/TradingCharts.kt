@@ -116,6 +116,8 @@ fun PriceCandlestickChart(
     showVwap: Boolean = false,
     showSupertrend: Boolean = true,
     showFibonacci: Boolean = false,
+    showTrendlines: Boolean = true,
+    showAutoPatterns: Boolean = true,
     showIchimoku: Boolean = false,
     showVolumeProfile: Boolean = false,
     showSmartMoney: Boolean = false,
@@ -255,7 +257,8 @@ fun PriceCandlestickChart(
     val density = LocalDensity.current
     val axisLabelPx = with(density) { 10.sp.toPx() }
     val priceTagPx = with(density) { 10.sp.toPx() }
-    val markerTextPx = with(density) { 9.sp.toPx() }
+    val markerTextPx = with(density) { 9.5.sp.toPx() }
+    val markerBadgePx = with(density) { 8.5.sp.toPx() }
     val zoneLabelPx = with(density) { 8.5.sp.toPx() }
     val projReservePx = with(density) { if (predictedUp != null && panFromRight == 0) 14.dp.toPx() else 0f }
 
@@ -265,6 +268,14 @@ fun PriceCandlestickChart(
             textSize = markerTextPx
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+    }
+    val markerTagPaint = remember(markerBadgePx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ObsidianBg.toArgb()
+            textSize = markerBadgePx
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
     }
     val axisTextPaint = remember(axisLabelPx) {
@@ -377,9 +388,18 @@ fun PriceCandlestickChart(
                     color = if (activeBar.close >= activeBar.open) BullEmerald else BearCoral
                 )
                 if (activeMarker != null) {
+                    val tagTitle = when {
+                        activeMarker.isBuy && activeMarker.isStrong -> "STRONG BUY (${activeMarker.score}%)"
+                        activeMarker.isBuy -> "BUY (${activeMarker.score}%)"
+                        activeMarker.isStrong -> "STRONG SELL (${activeMarker.score}%)"
+                        else -> "SELL (${activeMarker.score}%)"
+                    }
+                    val targetTxt = activeMarker.targetPrice?.let { " • TP $currencySymbol${fmt(it)}" }.orEmpty()
+                    val slTxt = activeMarker.stopLossPrice?.let { " • SL $currencySymbol${fmt(it)}" }.orEmpty()
                     Text(
-                        text = "${if (activeMarker.isBuy) "BUY" else "SELL"} SIGNAL: ${activeMarker.reason} @ $currencySymbol${fmt(activeMarker.price)}",
+                        text = "$tagTitle: ${activeMarker.reason} @ $currencySymbol${fmt(activeMarker.price)}$slTxt$targetTxt",
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
                         color = if (activeMarker.isBuy) BullEmerald else BearCoral
                     )
                 }
@@ -559,8 +579,9 @@ fun PriceCandlestickChart(
             }
         }
         val rawSpan = (rawMax - rawMin).coerceAtLeast(0.01)
-        val minPrice = rawMin - rawSpan * 0.06
-        val maxPrice = rawMax + rawSpan * 0.06
+        val padFrac = if (showBuySellMarkers && visibleMarkers.isNotEmpty()) 0.11 else 0.06
+        val minPrice = rawMin - rawSpan * padFrac
+        val maxPrice = rawMax + rawSpan * padFrac
         val range = (maxPrice - minPrice).coerceAtLeast(0.01)
 
         Box(
@@ -867,26 +888,178 @@ fun PriceCandlestickChart(
                     drawPath(kijunPath, color = IchimokuKijunPink.copy(alpha = 0.85f), style = Stroke(1.6f))
                 }
 
-                // Optional Fibonacci Retracement levels
+                // Auto-Anchored Fibonacci Retracement, Golden Pocket & Extension
                 if (showFibonacci) {
-                    val fibDash = PathEffect.dashPathEffect(floatArrayOf(4f, 6f), 0f)
-                    val fibs = listOf(
-                        technicals.fibLevels.level382,
-                        technicals.fibLevels.level500,
-                        technicals.fibLevels.level618
-                    )
-                    fibs.forEach { lvl ->
-                        if (lvl in minPrice..maxPrice) {
-                            val fy = yFor(lvl)
+                    val autoFib = technicals.structureAnalysis?.autoFibonacci
+                    val fibDash = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
+                    if (autoFib != null) {
+                        val pocketTopY = yFor(max(autoFib.level500, autoFib.level618).coerceIn(minPrice, maxPrice))
+                        val pocketBotY = yFor(min(autoFib.level500, autoFib.level618).coerceIn(minPrice, maxPrice))
+                        drawRect(
+                            color = RiskAmber.copy(alpha = 0.08f),
+                            topLeft = Offset(0f, min(pocketTopY, pocketBotY)),
+                            size = Size(plotW, abs(pocketBotY - pocketTopY).coerceAtLeast(3f))
+                        )
+                        val fibPairs = listOf(
+                            "23.6%" to autoFib.level236,
+                            "38.2%" to autoFib.level382,
+                            "50.0%" to autoFib.level500,
+                            "61.8%" to autoFib.level618,
+                            "78.6%" to autoFib.level786,
+                            "127.2%" to autoFib.ext1272
+                        )
+                        fibPairs.forEach { (ratioLabel, lvl) ->
+                            if (lvl in minPrice..maxPrice) {
+                                val fy = yFor(lvl)
+                                val isGolden = ratioLabel == "50.0%" || ratioLabel == "61.8%"
+                                val lineColor = when {
+                                    ratioLabel == "127.2%" -> BullEmerald.copy(alpha = 0.55f)
+                                    isGolden -> RiskAmber.copy(alpha = 0.72f)
+                                    else -> RiskAmber.copy(alpha = 0.40f)
+                                }
+                                drawLine(
+                                    color = lineColor,
+                                    start = Offset(0f, fy),
+                                    end = Offset(plotW, fy),
+                                    strokeWidth = if (isGolden) 1.7f else 1.2f,
+                                    pathEffect = fibDash
+                                )
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    "$ratioLabel ${formatAxisPrice(lvl, currencySymbol)}",
+                                    4f,
+                                    (fy - 3f).coerceAtLeast(topPad + zoneLabelPx),
+                                    zoneTextPaint
+                                )
+                            }
+                        }
+                        // Draw auto-anchored swing impulse vector if endpoints are visible
+                        val loLocal = autoFib.anchorLowBar - startIndex
+                        val hiLocal = autoFib.anchorHighBar - startIndex
+                        if (loLocal in visibleBars.indices || hiLocal in visibleBars.indices) {
+                            val x1 = stepX * loLocal + stepX * 0.5f
+                            val y1 = yFor(autoFib.swingLow).coerceIn(topPad, chartBottom)
+                            val x2 = stepX * hiLocal + stepX * 0.5f
+                            val y2 = yFor(autoFib.swingHigh).coerceIn(topPad, chartBottom)
                             drawLine(
-                                color = RiskAmber.copy(alpha = 0.48f),
-                                start = Offset(0f, fy),
-                                end = Offset(plotW, fy),
-                                strokeWidth = 1.4f,
-                                pathEffect = fibDash
+                                color = RiskAmber.copy(alpha = 0.50f),
+                                start = Offset(x1.coerceIn(0f, plotW), y1),
+                                end = Offset(x2.coerceIn(0f, plotW), y2),
+                                strokeWidth = 1.5f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(3f, 5f), 0f)
                             )
                         }
+                    } else {
+                        val fibs = listOf(
+                            "38.2%" to technicals.fibLevels.level382,
+                            "50.0%" to technicals.fibLevels.level500,
+                            "61.8%" to technicals.fibLevels.level618
+                        )
+                        fibs.forEach { (ratioLabel, lvl) ->
+                            if (lvl in minPrice..maxPrice) {
+                                val fy = yFor(lvl)
+                                drawLine(
+                                    color = RiskAmber.copy(alpha = 0.52f),
+                                    start = Offset(0f, fy),
+                                    end = Offset(plotW, fy),
+                                    strokeWidth = 1.4f,
+                                    pathEffect = fibDash
+                                )
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    ratioLabel,
+                                    4f,
+                                    (fy - 3f).coerceAtLeast(topPad + zoneLabelPx),
+                                    zoneTextPaint
+                                )
+                            }
+                        }
                     }
+                }
+
+                // Auto-Drawn Support & Resistance Trendlines
+                val structure = technicals.structureAnalysis
+                if (showTrendlines && structure != null && structure.trendlines.isNotEmpty()) {
+                    structure.trendlines.forEach { line ->
+                        val drawStartIdx = max(line.start.barIndex, startIndex)
+                        val drawEndIdx = min(line.end.barIndex, endIndex - 1)
+                        if (drawEndIdx <= drawStartIdx) return@forEach
+
+                        val startPrice = line.start.price + line.slopePerBar * (drawStartIdx - line.start.barIndex)
+                        val endPrice = line.start.price + line.slopePerBar * (drawEndIdx - line.start.barIndex)
+                        val x1 = stepX * (drawStartIdx - startIndex) + stepX * 0.5f
+                        val x2 = stepX * (drawEndIdx - startIndex) + stepX * 0.5f
+                        val y1 = yFor(startPrice).coerceIn(topPad, chartBottom)
+                        val y2 = yFor(endPrice).coerceIn(topPad, chartBottom)
+
+                        val lineColor = if (line.isSupport) {
+                            if (line.breakoutTriggered) BearCoral else BullEmerald
+                        } else {
+                            if (line.breakoutTriggered) BullEmerald else BearCoral
+                        }
+                        drawLine(
+                            color = lineColor.copy(alpha = 0.85f),
+                            start = Offset(x1, y1),
+                            end = Offset(x2, y2),
+                            strokeWidth = if (line.breakoutTriggered) 2.8f else 2.1f,
+                            cap = StrokeCap.Round
+                        )
+                        if (line.start.barIndex in startIndex until endIndex) {
+                            drawCircle(
+                                color = lineColor,
+                                radius = 4f,
+                                center = Offset(x1, y1)
+                            )
+                        }
+                        drawCircle(
+                            color = lineColor,
+                            radius = if (line.breakoutTriggered) 5.5f else 3.8f,
+                            center = Offset(x2, y2)
+                        )
+                        val tag = if (line.isSupport) "SUP: ${line.status}" else "RES: ${line.status}"
+                        val tagW = zoneTextPaint.measureText(tag)
+                        val labelX = (x2 - tagW - 6f).coerceIn(4f, (plotW - tagW - 4f).coerceAtLeast(4f))
+                        val labelY = if (line.isSupport) {
+                            (y2 + zoneLabelPx + 4f).coerceAtMost(chartBottom - 4f)
+                        } else {
+                            (y2 - 5f).coerceAtLeast(topPad + zoneLabelPx)
+                        }
+                        drawContext.canvas.nativeCanvas.drawText(tag, labelX, labelY, zoneTextPaint)
+                    }
+                }
+
+                // Recognized Chart Pattern Geometry Overlay
+                if (showAutoPatterns && structure != null && structure.patterns.isNotEmpty()) {
+                    val topPattern = structure.patterns.first()
+                    topPattern.lines.forEach { seg ->
+                        val clampedStart = seg.startBar.coerceIn(startIndex, endIndex - 1)
+                        val clampedEnd = seg.endBar.coerceIn(startIndex, endIndex - 1)
+                        if (clampedEnd <= clampedStart && seg.startBar != seg.endBar) return@forEach
+                        val dxSeg = (seg.endBar - seg.startBar).coerceAtLeast(1)
+                        val pStart = seg.startPrice + (seg.endPrice - seg.startPrice) * ((clampedStart - seg.startBar).toDouble() / dxSeg)
+                        val pEnd = seg.startPrice + (seg.endPrice - seg.startPrice) * ((clampedEnd - seg.startBar).toDouble() / dxSeg)
+                        val sx1 = stepX * (clampedStart - startIndex) + stepX * 0.5f
+                        val sx2 = stepX * (clampedEnd - startIndex) + stepX * 0.5f
+                        val sy1 = yFor(pStart).coerceIn(topPad, chartBottom)
+                        val sy2 = yFor(pEnd).coerceIn(topPad, chartBottom)
+                        val patColor = when (topPattern.isBullish) {
+                            true -> BullEmerald.copy(alpha = 0.72f)
+                            false -> BearCoral.copy(alpha = 0.72f)
+                            null -> AiCyan.copy(alpha = 0.72f)
+                        }
+                        drawLine(
+                            color = patColor,
+                            start = Offset(sx1, sy1),
+                            end = Offset(sx2, sy2),
+                            strokeWidth = 2.0f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 5f), 0f)
+                        )
+                    }
+                    val patBadge = "${topPattern.name} • ${topPattern.historicalWinRatePct}% Odds (${topPattern.confidencePct}% Conf)"
+                    drawContext.canvas.nativeCanvas.drawText(
+                        patBadge,
+                        4f,
+                        topPad + zoneLabelPx + 2f,
+                        zoneTextPaint
+                    )
                 }
 
                 // Entry Zone, Take-Profit Target & Stop-Loss
@@ -1047,46 +1220,181 @@ fun PriceCandlestickChart(
                 drawPath(ema21Path, color = AiCyan, style = Stroke(2.1f, cap = StrokeCap.Round))
                 drawPath(ema50Path, color = RiskAmber, style = Stroke(2.1f, cap = StrokeCap.Round))
 
-                // Historical BUY ("B") & SELL ("S") Trade Markers
-                if (showBuySellMarkers) {
+                // Strong Institutional BUY & SELL Trade Markers
+                if (showBuySellMarkers && visibleMarkers.isNotEmpty()) {
+                    var lastBuyBadgeRight = Float.NEGATIVE_INFINITY
+                    var lastSellBadgeRight = Float.NEGATIVE_INFINITY
+
                     visibleMarkers.forEach { marker ->
                         val localIdx = marker.barIndex - startIndex
                         val bar = visibleBars.getOrNull(localIdx) ?: return@forEach
                         val cx = stepX * localIdx + stepX * 0.5f
+                        val markerColor = if (marker.isBuy) BullEmerald else BearCoral
+                        val isSelectedMarker = resolvedGlobalIndex == marker.barIndex
+                        val showFullPill = marker.isStrong && stepX >= 10f
+
                         if (marker.isBuy) {
-                            val tipY = (yFor(bar.low) + 4f).coerceAtMost(chartBottom - 22f)
-                            val circleCy = (tipY + 13f).coerceAtMost(chartBottom - 10f)
+                            val candleLowY = yFor(bar.low).coerceIn(topPad + 10f, chartBottom - 26f)
+                            val tipY = (candleLowY + 4f).coerceAtMost(chartBottom - 22f)
+                            val arrowBaseY = (tipY + if (marker.isStrong) 9f else 7f).coerceAtMost(chartBottom - 13f)
+
+                            if (marker.isStrong || isSelectedMarker) {
+                                drawLine(
+                                    color = markerColor.copy(alpha = if (isSelectedMarker) 0.55f else 0.25f),
+                                    start = Offset(cx, yFor(bar.high).coerceIn(topPad, chartBottom)),
+                                    end = Offset(cx, tipY),
+                                    strokeWidth = if (isSelectedMarker) 2.2f else 1.4f,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f), 0f)
+                                )
+                            }
+
+                            val arrowHalf = if (marker.isStrong) 6.5f else 5f
                             val tri = Path().apply {
                                 moveTo(cx, tipY)
-                                lineTo(cx - 4.5f, tipY + 6f)
-                                lineTo(cx + 4.5f, tipY + 6f)
+                                lineTo(cx - arrowHalf, arrowBaseY)
+                                lineTo(cx + arrowHalf, arrowBaseY)
                                 close()
                             }
-                            drawPath(tri, color = BullEmerald)
-                            drawCircle(color = BullEmerald, radius = 9f, center = Offset(cx, circleCy))
-                            drawContext.canvas.nativeCanvas.drawText(
-                                "B",
-                                cx,
-                                circleCy + markerTextPx * 0.34f,
-                                markerTextPaint
-                            )
+                            drawPath(tri, color = ObsidianBg, style = Stroke(width = 3f))
+                            drawPath(tri, color = markerColor)
+
+                            val label = when {
+                                showFullPill -> "BUY+"
+                                marker.isStrong -> "B+"
+                                else -> "B"
+                            }
+                            val textW = markerTagPaint.measureText(label)
+                            val pillW = max(if (marker.isStrong) 22f else 18f, textW + 10f)
+                            val pillH = if (marker.isStrong) 17f else 15f
+                            val pillLeft = (cx - pillW / 2f).coerceIn(2f, (plotW - pillW - 2f).coerceAtLeast(2f))
+                            val pillTop = (arrowBaseY + 1f).coerceAtMost(chartBottom - pillH - 2f)
+
+                            val canDrawBadge = pillLeft >= lastBuyBadgeRight + 3f || marker.isStrong || isSelectedMarker
+                            if (canDrawBadge) {
+                                if (marker.isStrong || isSelectedMarker) {
+                                    drawRoundRect(
+                                        color = markerColor.copy(alpha = if (isSelectedMarker) 0.45f else 0.26f),
+                                        topLeft = Offset(pillLeft - 2.5f, pillTop - 2.5f),
+                                        size = Size(pillW + 5f, pillH + 5f),
+                                        cornerRadius = CornerRadius(7f, 7f)
+                                    )
+                                }
+                                drawRoundRect(
+                                    color = ObsidianBg,
+                                    topLeft = Offset(pillLeft - 1f, pillTop - 1f),
+                                    size = Size(pillW + 2f, pillH + 2f),
+                                    cornerRadius = CornerRadius(5.5f, 5.5f)
+                                )
+                                drawRoundRect(
+                                    color = markerColor,
+                                    topLeft = Offset(pillLeft, pillTop),
+                                    size = Size(pillW, pillH),
+                                    cornerRadius = CornerRadius(5f, 5f)
+                                )
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    label,
+                                    pillLeft + pillW / 2f,
+                                    pillTop + pillH / 2f + markerBadgePx * 0.34f,
+                                    markerTagPaint
+                                )
+                                lastBuyBadgeRight = pillLeft + pillW
+                            }
                         } else {
-                            val tipY = (yFor(bar.high) - 4f).coerceAtLeast(topPad + 22f)
-                            val circleCy = (tipY - 13f).coerceAtLeast(topPad + 10f)
+                            val candleHighY = yFor(bar.high).coerceIn(topPad + 26f, chartBottom - 10f)
+                            val tipY = (candleHighY - 4f).coerceAtLeast(topPad + 22f)
+                            val arrowBaseY = (tipY - if (marker.isStrong) 9f else 7f).coerceAtLeast(topPad + 13f)
+
+                            if (marker.isStrong || isSelectedMarker) {
+                                drawLine(
+                                    color = markerColor.copy(alpha = if (isSelectedMarker) 0.55f else 0.25f),
+                                    start = Offset(cx, tipY),
+                                    end = Offset(cx, yFor(bar.low).coerceIn(topPad, chartBottom)),
+                                    strokeWidth = if (isSelectedMarker) 2.2f else 1.4f,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f), 0f)
+                                )
+                            }
+
+                            val arrowHalf = if (marker.isStrong) 6.5f else 5f
                             val tri = Path().apply {
                                 moveTo(cx, tipY)
-                                lineTo(cx - 4.5f, tipY - 6f)
-                                lineTo(cx + 4.5f, tipY - 6f)
+                                lineTo(cx - arrowHalf, arrowBaseY)
+                                lineTo(cx + arrowHalf, arrowBaseY)
                                 close()
                             }
-                            drawPath(tri, color = BearCoral)
-                            drawCircle(color = BearCoral, radius = 9f, center = Offset(cx, circleCy))
-                            drawContext.canvas.nativeCanvas.drawText(
-                                "S",
-                                cx,
-                                circleCy + markerTextPx * 0.34f,
-                                markerTextPaint
-                            )
+                            drawPath(tri, color = ObsidianBg, style = Stroke(width = 3f))
+                            drawPath(tri, color = markerColor)
+
+                            val label = when {
+                                showFullPill -> "SELL+"
+                                marker.isStrong -> "S+"
+                                else -> "S"
+                            }
+                            val textW = markerTagPaint.measureText(label)
+                            val pillW = max(if (marker.isStrong) 22f else 18f, textW + 10f)
+                            val pillH = if (marker.isStrong) 17f else 15f
+                            val pillLeft = (cx - pillW / 2f).coerceIn(2f, (plotW - pillW - 2f).coerceAtLeast(2f))
+                            val pillTop = (arrowBaseY - pillH - 1f).coerceAtLeast(topPad + 2f)
+
+                            val canDrawBadge = pillLeft >= lastSellBadgeRight + 3f || marker.isStrong || isSelectedMarker
+                            if (canDrawBadge) {
+                                if (marker.isStrong || isSelectedMarker) {
+                                    drawRoundRect(
+                                        color = markerColor.copy(alpha = if (isSelectedMarker) 0.45f else 0.26f),
+                                        topLeft = Offset(pillLeft - 2.5f, pillTop - 2.5f),
+                                        size = Size(pillW + 5f, pillH + 5f),
+                                        cornerRadius = CornerRadius(7f, 7f)
+                                    )
+                                }
+                                drawRoundRect(
+                                    color = ObsidianBg,
+                                    topLeft = Offset(pillLeft - 1f, pillTop - 1f),
+                                    size = Size(pillW + 2f, pillH + 2f),
+                                    cornerRadius = CornerRadius(5.5f, 5.5f)
+                                )
+                                drawRoundRect(
+                                    color = markerColor,
+                                    topLeft = Offset(pillLeft, pillTop),
+                                    size = Size(pillW, pillH),
+                                    cornerRadius = CornerRadius(5f, 5f)
+                                )
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    label,
+                                    pillLeft + pillW / 2f,
+                                    pillTop + pillH / 2f + markerBadgePx * 0.34f,
+                                    markerTagPaint
+                                )
+                                lastSellBadgeRight = pillLeft + pillW
+                            }
+                        }
+                    }
+
+                    // Show selected marker's suggested Target & Stop-Loss preview segment on chart
+                    activeMarker?.let { sel ->
+                        val localIdx = sel.barIndex - startIndex
+                        if (localIdx in visibleBars.indices) {
+                            val startX = stepX * localIdx + stepX * 0.5f
+                            val endX = (startX + stepX * 6f).coerceAtMost(plotW)
+                            val guideDash = PathEffect.dashPathEffect(floatArrayOf(5f, 3f), 0f)
+                            sel.stopLossPrice?.takeIf { it in minPrice..maxPrice }?.let { sl ->
+                                val ySl = yFor(sl)
+                                drawLine(
+                                    color = BearCoral.copy(alpha = 0.85f),
+                                    start = Offset(startX, ySl),
+                                    end = Offset(endX, ySl),
+                                    strokeWidth = 2f,
+                                    pathEffect = guideDash
+                                )
+                            }
+                            sel.targetPrice?.takeIf { it in minPrice..maxPrice }?.let { tp ->
+                                val yTp = yFor(tp)
+                                drawLine(
+                                    color = BullEmerald.copy(alpha = 0.85f),
+                                    start = Offset(startX, yTp),
+                                    end = Offset(endX, yTp),
+                                    strokeWidth = 2f,
+                                    pathEffect = guideDash
+                                )
+                            }
                         }
                     }
                 }
@@ -1196,12 +1504,15 @@ fun PriceCandlestickChart(
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (showBuySellMarkers) {
-                ChartLegendDot("B = Buy Signal", BullEmerald)
-                ChartLegendDot("S = Sell Signal", BearCoral)
+                ChartLegendDot("BUY+ / B = High-Conviction Buy", BullEmerald)
+                ChartLegendDot("SELL+ / S = High-Conviction Sell", BearCoral)
             }
             ChartLegendDot("EMA21", AiCyan)
             ChartLegendDot("EMA50", RiskAmber)
             if (showVwap) ChartLegendDot("VWAP", VwapViolet)
+            if (showTrendlines) ChartLegendDot("Auto Trendlines", AiCyan)
+            if (showAutoPatterns) ChartLegendDot("Auto Patterns", BullEmerald)
+            if (showFibonacci) ChartLegendDot("Auto Fib & Golden Pocket", RiskAmber)
             if (showSupertrend) ChartLegendDot("Supertrend", if (technicals.supertrendBullish) BullEmerald else BearCoral)
             if (showIchimoku) {
                 ChartLegendDot("Kumo Cloud", BullEmerald)

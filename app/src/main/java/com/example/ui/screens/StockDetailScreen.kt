@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,8 +75,10 @@ import com.example.data.remote.currencyFor
 import com.example.quant.StrongPredictionResult
 import com.example.quant.TradeSuggestion
 import com.example.ui.components.AddRiskAlertDialog
+import com.example.ui.components.ChartPatternRecognitionCard
 import com.example.ui.components.CompactMultiAiComparisonStrip
 import com.example.ui.components.ErrorCard
+import com.example.ui.components.InstitutionalQuantEdgeCard
 import com.example.ui.components.InteractivePositionCalculatorCard
 import com.example.ui.components.KeyLevelsAndPivotsCard
 import com.example.ui.components.LoadingCard
@@ -139,6 +142,8 @@ fun StockDetailScreen(
     var showVwap by remember { mutableStateOf(true) }
     var showSupertrend by remember { mutableStateOf(true) }
     var showFibonacci by remember { mutableStateOf(false) }
+    var showTrendlines by remember { mutableStateOf(true) }
+    var showAutoPatterns by remember { mutableStateOf(true) }
     var showVolumeProfile by remember { mutableStateOf(true) }
     var showIchimoku by remember { mutableStateOf(false) }
     var showSmartMoney by remember { mutableStateOf(false) }
@@ -329,6 +334,8 @@ fun StockDetailScreen(
                             showVwap = showVwap,
                             showSupertrend = showSupertrend,
                             showFibonacci = showFibonacci,
+                            showTrendlines = showTrendlines,
+                            showAutoPatterns = showAutoPatterns,
                             showIchimoku = showIchimoku,
                             showVolumeProfile = showVolumeProfile,
                             showSmartMoney = showSmartMoney,
@@ -354,6 +361,10 @@ fun StockDetailScreen(
                             ChartOverlaySelectorRows(
                                 showBuySellMarkers = showBuySellMarkers,
                                 onToggleBuySell = { showBuySellMarkers = !showBuySellMarkers },
+                                showTrendlines = showTrendlines,
+                                onToggleTrendlines = { showTrendlines = !showTrendlines },
+                                showAutoPatterns = showAutoPatterns,
+                                onToggleAutoPatterns = { showAutoPatterns = !showAutoPatterns },
                                 showSupertrend = showSupertrend,
                                 onToggleSupertrend = { showSupertrend = !showSupertrend },
                                 showVwap = showVwap,
@@ -388,7 +399,29 @@ fun StockDetailScreen(
                             ChartSignalHistoryCard(
                                 currency = currency,
                                 markers = tech.tradeMarkers,
-                                isIntraday = selectedTimeframe.isIntraday
+                                isIntraday = selectedTimeframe.isIntraday,
+                                selectedBarIndex = selectedChartBarIdx,
+                                onSelectMarker = { barIdx -> selectedChartBarIdx = barIdx }
+                            )
+                        }
+                    }
+
+                    // Auto-Drawn Trendlines, Fibonacci & Pattern Recognition with Historical Odds & Bots
+                    tech.structureAnalysis?.let { structure ->
+                        item {
+                            ChartPatternRecognitionCard(
+                                currency = currency,
+                                structure = structure
+                            )
+                        }
+                    }
+
+                    // Institutional Quant Architecture (Triple-Barrier, Meta-Labeling, CPCV, Stack, XAI, Drift)
+                    pred.institutionalReport?.let { instReport ->
+                        item {
+                            InstitutionalQuantEdgeCard(
+                                currency = currency,
+                                report = instReport
                             )
                         }
                     }
@@ -643,6 +676,8 @@ fun StockDetailScreen(
                         showVwap = showVwap,
                         showSupertrend = showSupertrend,
                         showFibonacci = showFibonacci,
+                        showTrendlines = showTrendlines,
+                        showAutoPatterns = showAutoPatterns,
                         showIchimoku = showIchimoku,
                         showVolumeProfile = showVolumeProfile,
                         showSmartMoney = showSmartMoney,
@@ -664,6 +699,10 @@ fun StockDetailScreen(
                     ChartOverlaySelectorRows(
                         showBuySellMarkers = showBuySellMarkers,
                         onToggleBuySell = { showBuySellMarkers = !showBuySellMarkers },
+                        showTrendlines = showTrendlines,
+                        onToggleTrendlines = { showTrendlines = !showTrendlines },
+                        showAutoPatterns = showAutoPatterns,
+                        onToggleAutoPatterns = { showAutoPatterns = !showAutoPatterns },
                         showSupertrend = showSupertrend,
                         onToggleSupertrend = { showSupertrend = !showSupertrend },
                         showVwap = showVwap,
@@ -1030,7 +1069,9 @@ private fun SuggestionRow(suggestion: TradeSuggestion) {
 private fun ChartSignalHistoryCard(
     currency: String,
     markers: List<com.example.data.model.ChartTradeMarker>,
-    isIntraday: Boolean
+    isIntraday: Boolean,
+    selectedBarIndex: Int? = null,
+    onSelectMarker: ((Int) -> Unit)? = null
 ) {
     val recent = remember(markers) { markers.takeLast(6).reversed() }
     val dateFormatter = remember(isIntraday) {
@@ -1049,19 +1090,44 @@ private fun ChartSignalHistoryCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "Marked Chart Buy & Sell Signals",
-                style = MaterialTheme.typography.titleMedium
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Confluence Buy & Sell Signals",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "Tap to inspect on chart",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AiCyan
+                )
+            }
             recent.forEach { marker ->
                 val color = if (marker.isBuy) BullEmerald else BearCoral
                 val bg = if (marker.isBuy) BullEmeraldDim else BearCoralDim
                 val dateStr = dateFormatter.format(Date(marker.timestampSec * 1000L))
+                val isSelected = selectedBarIndex == marker.barIndex
+                val labelText = when {
+                    marker.isBuy && marker.isStrong -> "STRONG BUY"
+                    marker.isBuy -> "BUY"
+                    marker.isStrong -> "STRONG SELL"
+                    else -> "SELL"
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(TerminalSurfaceElevated)
+                        .background(
+                            if (isSelected) color.copy(alpha = 0.14f) else TerminalSurfaceElevated
+                        )
+                        .let { mod ->
+                            if (onSelectMarker != null) {
+                                mod.clickable { onSelectMarker(marker.barIndex) }
+                            } else mod
+                        }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -1073,24 +1139,31 @@ private fun ChartSignalHistoryCard(
                     ) {
                         Surface(
                             color = bg,
+                            border = if (marker.isStrong) BorderStroke(1.dp, color.copy(alpha = 0.7f)) else null,
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = if (marker.isBuy) "BUY" else "SELL",
+                                text = labelText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = color,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
-                        Column {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = marker.reason,
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.SemiBold
                             )
+                            val levelsSummary = buildString {
+                                append(dateStr)
+                                append(" • Score ${marker.score}/100")
+                                marker.stopLossPrice?.let { append(" • SL $currency${fmt(it)}") }
+                                marker.targetPrice?.let { append(" • TP $currency${fmt(it)}") }
+                            }
                             Text(
-                                text = dateStr,
+                                text = levelsSummary,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextMuted
                             )
@@ -1196,6 +1269,10 @@ private fun TimeframeUseCaseSelector(
 private fun ChartOverlaySelectorRows(
     showBuySellMarkers: Boolean,
     onToggleBuySell: () -> Unit,
+    showTrendlines: Boolean,
+    onToggleTrendlines: () -> Unit,
+    showAutoPatterns: Boolean,
+    onToggleAutoPatterns: () -> Unit,
     showSupertrend: Boolean,
     onToggleSupertrend: () -> Unit,
     showVwap: Boolean,
@@ -1214,7 +1291,7 @@ private fun ChartOverlaySelectorRows(
     onSelectOscillator: (OscillatorType) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        // Standard Overlays
+        // Standard & Auto-Structure Overlays
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1229,6 +1306,36 @@ private fun ChartOverlaySelectorRows(
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = BullEmeraldDim,
                     selectedLabelColor = BullEmerald
+                )
+            )
+            FilterChip(
+                selected = showTrendlines,
+                onClick = onToggleTrendlines,
+                label = { Text("Auto Trendlines") },
+                modifier = Modifier.testTag("toggle_auto_trendlines"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = BullEmeraldDim,
+                    selectedLabelColor = BullEmerald
+                )
+            )
+            FilterChip(
+                selected = showAutoPatterns,
+                onClick = onToggleAutoPatterns,
+                label = { Text("Patterns + Odds") },
+                modifier = Modifier.testTag("toggle_auto_patterns"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = AiCyanDim,
+                    selectedLabelColor = AiCyan
+                )
+            )
+            FilterChip(
+                selected = showFibonacci,
+                onClick = onToggleFibonacci,
+                label = { Text("Auto Fibonacci") },
+                modifier = Modifier.testTag("toggle_auto_fib"),
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = RiskAmberDim,
+                    selectedLabelColor = RiskAmber
                 )
             )
             FilterChip(
@@ -1253,15 +1360,6 @@ private fun ChartOverlaySelectorRows(
                 selected = showBollinger,
                 onClick = onToggleBollinger,
                 label = { Text("Bollinger") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = AiCyanDim,
-                    selectedLabelColor = AiCyan
-                )
-            )
-            FilterChip(
-                selected = showFibonacci,
-                onClick = onToggleFibonacci,
-                label = { Text("Fib Levels") },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = AiCyanDim,
                     selectedLabelColor = AiCyan

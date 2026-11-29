@@ -1,5 +1,6 @@
 package com.example.quant
 
+import com.example.data.model.InstitutionalQuantReport
 import com.example.data.model.OhlcvBar
 import com.example.data.model.RlAction
 import com.example.data.model.RlPolicyResult
@@ -9,6 +10,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 enum class PredictionDirection(val label: String) {
     STRONG_UP("STRONG UP"),
@@ -38,7 +40,8 @@ data class StrongPredictionResult(
     val buyNowRecommended: Boolean,
     val primaryAction: String,
     val headlineSummary: String,
-    val suggestions: List<TradeSuggestion>
+    val suggestions: List<TradeSuggestion>,
+    val institutionalReport: InstitutionalQuantReport? = null
 )
 
 object PredictionEngine {
@@ -49,10 +52,20 @@ object PredictionEngine {
         tech: TechnicalAnalysisResult,
         rl: RlPolicyResult,
         quote: TradingViewQuote? = null,
-        currencySymbol: String = "$"
+        currencySymbol: String = "$",
+        benchmark: BenchmarkSnapshot? = null
     ): StrongPredictionResult {
         val price = tech.currentPrice.coerceAtLeast(0.01)
         val closes = bars.map { it.close }
+
+        val instReport = InstitutionalQuantEngine.analyze(
+            symbol = symbol,
+            bars = bars,
+            tech = tech,
+            quote = quote,
+            benchmark = benchmark,
+            currencySymbol = currencySymbol
+        )
 
         // 1. Linear regression slope & R^2 over last 20 bars
         val regWindow = closes.takeLast(min(20, closes.size))
@@ -60,36 +73,55 @@ object PredictionEngine {
         val normalizedSlopePct = (slopePerBar / price) * 100.0
 
         // 2. Momentum & Regime Confluence (-100 to +100)
-        var ensembleScore = tech.compositeScore * 0.55
+        var ensembleScore = tech.compositeScore * 0.50
 
-        val regSignal = (normalizedSlopePct * 18.0 * (0.4 + 0.6 * r2)).coerceIn(-25.0, 25.0)
+        val regSignal = (normalizedSlopePct * 16.0 * (0.4 + 0.6 * r2)).coerceIn(-22.0, 22.0)
         ensembleScore += regSignal
 
-        val rlEdge = (rl.qLong - max(rl.qFlat, rl.qReduce)) * 20.0
-        ensembleScore += rlEdge.coerceIn(-18.0, 18.0)
+        val rlEdge = (rl.qLong - max(rl.qFlat, rl.qReduce)) * 18.0
+        ensembleScore += rlEdge.coerceIn(-16.0, 16.0)
 
-        if (tech.supertrendBullish && price > tech.vwap) ensembleScore += 8.0
-        if (!tech.supertrendBullish && price < tech.vwap) ensembleScore -= 8.0
-        if (tech.obvTrendBullish && tech.volumeRatio >= 1.1) ensembleScore += 6.0
-        if (!tech.obvTrendBullish && tech.volumeRatio >= 1.1) ensembleScore -= 6.0
+        if (tech.supertrendBullish && price > tech.vwap) ensembleScore += 7.0
+        if (!tech.supertrendBullish && price < tech.vwap) ensembleScore -= 7.0
+        if (tech.obvTrendBullish && tech.volumeRatio >= 1.1) ensembleScore += 5.0
+        if (!tech.obvTrendBullish && tech.volumeRatio >= 1.1) ensembleScore -= 5.0
 
         if (quote != null) {
-            ensembleScore += (quote.tvRecommendAll * 14.0).coerceIn(-14.0, 14.0)
+            ensembleScore += (quote.tvRecommendAll * 12.0).coerceIn(-12.0, 12.0)
+        }
+
+        // Blend Institutional Calibrated Stacked Probabilities into ensemble score
+        if (instReport != null) {
+            val instEdge = (instReport.calibratedUpProbPct - 50) * 0.85
+            ensembleScore += instEdge.coerceIn(-24.0, 24.0)
         }
 
         val clamped = ensembleScore.coerceIn(-100.0, 100.0)
-        val isUp = clamped >= 0.0
+        val rawUpProb = (50.0 + clamped * 0.40).toInt().coerceIn(8, 92)
+        val calibratedUpProb = if (instReport != null) {
+            (rawUpProb * 0.40 + instReport.calibratedUpProbPct * 0.60).roundToInt().coerceIn(12, 88)
+        } else {
+            rawUpProb
+        }
+
+        val escalated = instReport?.driftAndEscalation?.escalateToHuman == true
+        val metaBlocked = instReport?.metaLabel?.passedFilter == false
+        val isUp = calibratedUpProb >= 50
+
+        // Downgrade STRONG signals if Meta-Labeling or Human-in-the-Loop Escalation flags elevated risk
         val direction = when {
-            clamped >= 34.0 -> PredictionDirection.STRONG_UP
-            clamped >= 0.0 -> PredictionDirection.UP
-            clamped <= -34.0 -> PredictionDirection.STRONG_DOWN
+            calibratedUpProb >= 64 && !escalated && !metaBlocked -> PredictionDirection.STRONG_UP
+            isUp -> PredictionDirection.UP
+            calibratedUpProb <= 36 && !escalated && !metaBlocked -> PredictionDirection.STRONG_DOWN
             else -> PredictionDirection.DOWN
         }
 
-        val upProb = (50.0 + clamped * 0.42).toInt().coerceIn(8, 94)
-        val conviction = (abs(clamped) * 0.65 + r2 * 20.0 + (rl.confidencePct * 0.15))
+        var conviction = (abs(clamped) * 0.58 + r2 * 18.0 + (rl.confidencePct * 0.14) +
+            ((instReport?.cpcv?.outOfSampleHitRatePct ?: 55) - 45) * 0.45)
             .toInt()
-            .coerceIn(35, 96)
+            .coerceIn(32, 94)
+        if (escalated) conviction = min(conviction, 58)
+        if (metaBlocked) conviction = min(conviction, 64)
 
         val atrPct = (tech.atr14 / price).coerceIn(0.006, 0.08)
         val strengthFactor = (0.45 + abs(clamped) / 100.0).coerceIn(0.45, 1.35)
@@ -107,11 +139,15 @@ object PredictionEngine {
             (price - move30d).coerceAtLeast(price * 0.50)
         }
 
-        val buyNowRecommended = isUp && tech.rsi14 < 70.0 && (tech.supertrendBullish || tech.rsi14 < 38.0)
+        val buyNowRecommended = isUp && !escalated && !metaBlocked && tech.rsi14 < 70.0 && (tech.supertrendBullish || tech.rsi14 < 38.0)
 
         val whenToBuy = when {
+            escalated ->
+                "HOLD / HUMAN REVIEW — Anomaly or drift detected (${instReport?.driftAndEscalation?.escalationReasons?.firstOrNull() ?: "elevated uncertainty"}). Wait for volatility normalization."
+            metaBlocked && isUp ->
+                "META-FILTER CAUTION — Wait for order-flow confirmation above $currencySymbol${fmt(tech.entryZoneLow)} before entering."
             direction == PredictionDirection.STRONG_UP && tech.rsi14 < 70.0 ->
-                "BUY NOW inside $currencySymbol${fmt(tech.entryZoneLow)}–$currencySymbol${fmt(tech.entryZoneHigh)} (trend, Supertrend & RL aligned)"
+                "BUY NOW inside $currencySymbol${fmt(tech.entryZoneLow)}–$currencySymbol${fmt(tech.entryZoneHigh)} (trend, Meta-Filter & RL aligned)"
             isUp && tech.rsi14 >= 70.0 ->
                 "WAIT PULLBACK TO BUY near VWAP $currencySymbol${fmt(tech.vwap)} or EMA21 $currencySymbol${fmt(tech.ema21)} (RSI overheated)"
             isUp ->
@@ -130,6 +166,10 @@ object PredictionEngine {
         }
 
         val primaryAction = when {
+            escalated ->
+                "HUMAN REVIEW / PAUSE AUTOMATED ENTRIES (Risk Guard Active)"
+            metaBlocked && direction == PredictionDirection.UP ->
+                "SELECTIVE WAIT — Meta-model filters weak edge below ${currencySymbol}${fmt(tech.pivotLevels.r1)}"
             direction == PredictionDirection.STRONG_UP && tech.rsi14 < 72.0 ->
                 "BUY / ACCUMULATE near $currencySymbol${fmt(tech.entryZoneLow)}–$currencySymbol${fmt(tech.entryZoneHigh)}"
             direction == PredictionDirection.UP && tech.rsi14 >= 72.0 ->
@@ -142,10 +182,14 @@ object PredictionEngine {
                 "TRIM / STAY DEFENSIVE below EMA21 ($currencySymbol${fmt(tech.ema21)})"
         }
 
-        val headlineSummary = buildString {
-            append(if (isUp) "Upward trajectory favored ($upProb% prob)" else "Downward pressure favored (${100 - upProb}% prob)")
-            append(" • Trend R²=${String.format(Locale.US, "%.2f", r2)}")
-            append(" • RL: ${rl.optimalAction.label}")
+        val headlineSummary = if (instReport != null) {
+            "${instReport.probabilityHeadline} • Regime: ${instReport.regime.label} • CPCV OOS ${instReport.cpcv.outOfSampleHitRatePct}%"
+        } else {
+            buildString {
+                append(if (isUp) "Upward trajectory favored ($calibratedUpProb% prob)" else "Downward pressure favored (${100 - calibratedUpProb}% prob)")
+                append(" • Trend R²=${String.format(Locale.US, "%.2f", r2)}")
+                append(" • RL: ${rl.optimalAction.label}")
+            }
         }
 
         val suggestions = buildSuggestions(
@@ -162,7 +206,7 @@ object PredictionEngine {
             symbol = symbol,
             direction = direction,
             isUp = isUp,
-            upProbabilityPct = upProb,
+            upProbabilityPct = calibratedUpProb,
             convictionScore = conviction,
             target7d = target7d,
             target30d = target30d,
@@ -172,7 +216,8 @@ object PredictionEngine {
             buyNowRecommended = buyNowRecommended,
             primaryAction = primaryAction,
             headlineSummary = headlineSummary,
-            suggestions = suggestions
+            suggestions = suggestions,
+            institutionalReport = instReport
         )
     }
 

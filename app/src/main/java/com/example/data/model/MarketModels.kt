@@ -253,7 +253,11 @@ data class ChartTradeMarker(
     val timestampSec: Long,
     val isBuy: Boolean,
     val price: Double,
-    val reason: String
+    val reason: String,
+    val score: Int = 70,
+    val isStrong: Boolean = false,
+    val stopLossPrice: Double? = null,
+    val targetPrice: Double? = null
 )
 
 enum class SmartMoneyZoneType(val tag: String) {
@@ -287,6 +291,103 @@ data class VolumeProfileResult(
     val vahPrice: Double,
     val valPrice: Double,
     val maxBucketVolume: Double
+)
+
+data class TrendlinePoint(
+    val barIndex: Int,
+    val price: Double
+)
+
+data class AutoTrendline(
+    val isSupport: Boolean,
+    val start: TrendlinePoint,
+    val end: TrendlinePoint,
+    val projectedCurrentPrice: Double,
+    val slopePerBar: Double,
+    val touches: Int,
+    val status: String, // e.g., "Rising Support", "Breakout Above", "Resistance Cap"
+    val breakoutTriggered: Boolean = false
+)
+
+data class AutoFibonacciSetup(
+    val anchorLowBar: Int,
+    val anchorHighBar: Int,
+    val swingLow: Double,
+    val swingHigh: Double,
+    val isBullishImpulse: Boolean,
+    val level236: Double,
+    val level382: Double,
+    val level500: Double,
+    val level618: Double,
+    val level786: Double,
+    val ext1272: Double,
+    val ext1618: Double,
+    val activeZoneLabel: String
+)
+
+data class PatternLineSegment(
+    val startBar: Int,
+    val startPrice: Double,
+    val endBar: Int,
+    val endPrice: Double,
+    val isBullishColor: Boolean
+)
+
+data class RecognizedPattern(
+    val name: String,
+    val category: String, // "Chart Structure" or "Candlestick"
+    val isBullish: Boolean?,
+    val historicalWinRatePct: Int,
+    val historicalMatches: Int,
+    val historicalWins: Int,
+    val avgForwardMovePct: Double,
+    val confidencePct: Int,
+    val targetPrice: Double?,
+    val invalidationPrice: Double?,
+    val summary: String,
+    val lines: List<PatternLineSegment> = emptyList()
+)
+
+data class PatternBotStatus(
+    val botName: String,
+    val stateLabel: String, // "LONG TRIGGERED", "SHORT TRIGGERED", "ARMED", "WATCHING"
+    val isBullish: Boolean?,
+    val triggerCondition: String,
+    val entryPrice: Double,
+    val stopLossPrice: Double,
+    val targetPrice: Double,
+    val confidencePct: Int
+)
+
+data class ChartStructureAnalysis(
+    val trendlines: List<AutoTrendline> = emptyList(),
+    val autoFibonacci: AutoFibonacciSetup? = null,
+    val patterns: List<RecognizedPattern> = emptyList(),
+    val patternBots: List<PatternBotStatus> = emptyList()
+)
+
+data class IntradayScanSetup(
+    val symbol: String,
+    val exchange: String,
+    val companyName: String,
+    val currencySymbol: String,
+    val timeframe: ChartTimeframe,
+    val currentPrice: Double,
+    val changePct: Double,
+    val isBullishSetup: Boolean,
+    val signalLabel: String, // "STRONG BUY", "BUY", "STRONG SELL", "SELL", "WATCH"
+    val confluenceScore: Int,
+    val setupReason: String,
+    val patternName: String?,
+    val patternOddsPct: Int?,
+    val entryLow: Double,
+    val entryHigh: Double,
+    val stopLossPrice: Double,
+    val takeProfit1: Double,
+    val riskRewardRatio: Double,
+    val volumeRatio: Double,
+    val rsi14: Double,
+    val lastBarTimestampSec: Long
 )
 
 data class TechnicalAnalysisResult(
@@ -352,7 +453,8 @@ data class TechnicalAnalysisResult(
     val riskRewardRatio: Double,
     val compositeScore: Int,
     val signalTier: SignalTier,
-    val breakdown: List<IndicatorSignalItem>
+    val breakdown: List<IndicatorSignalItem>,
+    val structureAnalysis: ChartStructureAnalysis? = null
 )
 
 data class RlPolicyResult(
@@ -419,6 +521,9 @@ data class AiForecastResult(
     val ensembleSpreadPct: Double = 0.0,
     val comparisonSummary: String = "",
     val recommendedAction: String = "",
+    val conformalLowPrice: Double? = null,
+    val conformalHighPrice: Double? = null,
+    val tailRiskCvarNote: String = "",
     val generatedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -434,6 +539,133 @@ data class TriggeredRiskAlert(
     val title: String,
     val detail: String,
     val severity: AlertSeverity
+)
+
+enum class MarketRegime(val label: String) {
+    BULL_TREND("Bullish Trend"),
+    BEAR_TREND("Bearish Trend"),
+    LOW_VOL_RANGE("Low-Vol Mean Reversion"),
+    HIGH_VOL_CHOP("High-Vol Chop"),
+    PANIC_STRESS("Volatility Stress")
+}
+
+data class TripleBarrierSummary(
+    val takeProfitPrice: Double,
+    val stopLossPrice: Double,
+    val verticalHorizonBars: Int,
+    val tpFirstProbPct: Int,
+    val slFirstProbPct: Int,
+    val timeExpiryProbPct: Int,
+    val historicalSampleCount: Int,
+    val historicalTpHitRatePct: Int,
+    val expectedPayoffR: Double
+)
+
+data class MetaLabelDecision(
+    val primarySignalLabel: String,
+    val metaPassProbabilityPct: Int,
+    val passedFilter: Boolean,
+    val falsePositiveReductionNote: String
+)
+
+data class FeatureStationarityStats(
+    val fractionalDiffD: Double,
+    val fracDiffZScore: Double,
+    val stationarityScore: Int,
+    val volatilityNormalizedMove: Double,
+    val atrPct: Double,
+    val volumeClockBarCount: Int,
+    val orderFlowImbalancePct: Double,
+    val spreadExpansionRatio: Double,
+    val vwapDivergenceAtr: Double,
+    val liquidityToxicityScore: Int
+)
+
+data class CpcvValidationReport(
+    val numSplits: Int,
+    val purgeBars: Int,
+    val embargoBars: Int,
+    val outOfSampleHitRatePct: Int,
+    val brierSkillScore: Double,
+    val overfitRiskLabel: String,
+    val prunedDecayingFeatures: List<String>,
+    val activeFeatureMda: List<Pair<String, Int>>
+)
+
+data class BaseLearnerVote(
+    val modelFamily: String,
+    val rawProbPct: Int,
+    val calibratedProbPct: Int,
+    val weightPct: Int,
+    val signalLabel: String
+)
+
+data class CrossAssetContext(
+    val benchmarkSymbol: String,
+    val benchmarkChangePct: Double,
+    val correlationToBenchmark: Double,
+    val volatilityIndexSymbol: String?,
+    val volatilityIndexLevel: Double?,
+    val volatilityIndexChangePct: Double?,
+    val macroSummary: String
+)
+
+data class ExplainableFeatureContribution(
+    val featureName: String,
+    val contributionPoints: Double,
+    val detail: String
+)
+
+data class DriftAndEscalationStatus(
+    val driftDetected: Boolean,
+    val driftScorePct: Int,
+    val rollingHitRatePct: Int,
+    val calibrationAdjustmentNote: String,
+    val escalateToHuman: Boolean,
+    val escalationReasons: List<String>
+)
+
+data class SignalProcessingProfile(
+    val kalmanFairValue: Double,
+    val kalmanZScore: Double,
+    val hurstExponent: Double,
+    val hurstRegimeLabel: String,
+    val sampleEntropy: Double,
+    val waveletTrendEnergyPct: Int,
+    val dominantCyclePeriodBars: Int,
+    val cyclePhaseLabel: String
+)
+
+data class StochasticAndCausalProfile(
+    val garchAnnualizedVolPct: Double,
+    val volExpansionRatio: Double,
+    val jumpIntensityPct: Int,
+    val hawkesBurstScore: Int,
+    val wassersteinShiftScore: Double,
+    val grangerBenchmarkLeadScore: Int,
+    val cointegrationSpreadZ: Double,
+    val mcVar95Pct: Double,
+    val mcCvar95Pct: Double,
+    val conformalLowPrice: Double,
+    val conformalHighPrice: Double
+)
+
+data class InstitutionalQuantReport(
+    val regime: MarketRegime,
+    val regimeConfidencePct: Int,
+    val tripleBarrier: TripleBarrierSummary,
+    val metaLabel: MetaLabelDecision,
+    val features: FeatureStationarityStats,
+    val cpcv: CpcvValidationReport,
+    val stackedModels: List<BaseLearnerVote>,
+    val rawStackedUpProbPct: Int,
+    val calibratedUpProbPct: Int,
+    val crossAsset: CrossAssetContext,
+    val xaiAttributions: List<ExplainableFeatureContribution>,
+    val driftAndEscalation: DriftAndEscalationStatus,
+    val probabilityHeadline: String,
+    val signalProcessing: SignalProcessingProfile? = null,
+    val stochasticAndCausal: StochasticAndCausalProfile? = null
 )
 
 sealed interface UiState<out T> {

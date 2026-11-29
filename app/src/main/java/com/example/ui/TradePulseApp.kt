@@ -80,6 +80,7 @@ import com.example.data.firebase.configureAppCheck
 import com.example.data.firebase.evaluateFirebaseReadiness
 import com.example.data.firebase.safeFirebaseAuth
 import com.example.data.firebase.safeFirebaseFirestore
+import com.example.data.model.ChartTimeframe
 import com.example.data.remote.MarketDataRepository
 import com.example.notifications.RiskAlertNotifier
 import com.example.worker.AlertMonitorScheduler
@@ -153,7 +154,7 @@ fun TradePulseApp(
         FirebaseSetupRequiredScreen(
             readiness = firebaseReadiness,
             onRetry = {
-                configureAppCheck(context, null)
+                configureAppCheck(context, (context as? android.app.Activity)?.intent)
                 firebaseReadiness = evaluateFirebaseReadiness(context)
             }
         )
@@ -169,7 +170,7 @@ fun TradePulseApp(
                 detailMessage = "Firebase Authentication could not be initialized."
             ),
             onRetry = {
-                configureAppCheck(context, null)
+                configureAppCheck(context, (context as? android.app.Activity)?.intent)
                 firebaseReadiness = evaluateFirebaseReadiness(context)
             }
         )
@@ -539,8 +540,12 @@ private fun AuthenticatedShell(
                         composable(ROUTE_MARKETS) {
                             MarketsScreen(
                                 viewModel = viewModel,
-                                onOpenStock = { sym, exch ->
-                                    viewModel.selectStock(sym, exch)
+                                onOpenStock = { sym, exch, tf ->
+                                    if (tf != null) {
+                                        viewModel.selectStock(sym, exch, tf)
+                                    } else {
+                                        viewModel.selectStock(sym, exch)
+                                    }
                                     navController.navigate(ROUTE_STOCK_DETAIL)
                                 }
                             )

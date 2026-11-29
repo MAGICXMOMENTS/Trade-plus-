@@ -85,7 +85,19 @@ class AiForecastRepository {
         )
     }
 
-    // Specialist Predictor 3: Institutional Macro & Risk Sentinel AI
+    // Specialist Predictor 3: Econometric, Signal Processing & Causal Tail-Risk AI
+    private val econometricTailRiskModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = agentForecastSchema
+                temperature = 0.20f
+            }
+        )
+    }
+
+    // Specialist Predictor 4: Institutional Macro & Risk Sentinel AI
     private val riskSentinelModel by lazy {
         Firebase.ai.generativeModel(
             modelName = "gemini-3.8-flash",
@@ -115,25 +127,40 @@ class AiForecastRepository {
     ): AiForecastResult {
         val curr = currencyFor(quote.exchange, quote.symbol)
         val currCode = if (curr == "₹") "INR" else "USD"
-        val telemetryBlock = buildSharedTelemetry(quote, technicals, rlPolicy, riskProfile, curr, currCode)
+        val telemetryBlock = buildSharedTelemetry(
+            quote = quote,
+            technicals = technicals,
+            rlPolicy = rlPolicy,
+            riskProfile = riskProfile,
+            quantPrediction = quantPrediction,
+            curr = curr,
+            currCode = currCode
+        )
 
         val techPrompt = buildString {
             appendLine("ROLE: AI Technical & Price-Action Strategist.")
-            appendLine("Focus heavily on chart structure, Supertrend, Ichimoku Cloud, TTM Squeeze, Smart Money FVG/Order Blocks, VWAP, EMA alignments, Fibonacci pivots, and momentum oscillators.")
+            appendLine("Focus heavily on chart structure, Supertrend, Ichimoku Cloud, TTM Squeeze, Smart Money FVG/Order Blocks, VWAP, Kalman fair-value z-score, Fourier cycle phase, and Fibonacci pivots.")
             appendLine(telemetryBlock)
-            appendLine("Keep projectedTargetLow < projectedTargetBase < projectedTargetHigh in $currCode, anchored strictly to ATR, pivots, and 52W range.")
+            appendLine("Keep projectedTargetLow < projectedTargetBase < projectedTargetHigh in $currCode, anchored strictly to ATR, pivots, conformal bounds, and 52W range.")
         }
 
         val quantPrompt = buildString {
-            appendLine("ROLE: AI Quantitative & Reinforcement-Learning Analyst.")
-            appendLine("Focus heavily on Q-Learning Q-values (Long vs Flat vs Reduce), walk-forward backtest win rate, Sharpe ratio, max drawdown, ATR(14) statistical dispersion, and Risk-Reward expectancy.")
+            appendLine("ROLE: AI Quantitative, Reservoir & Reinforcement-Learning Analyst.")
+            appendLine("Focus heavily on 4-family stack (Boosted Stumps, Sequence Attention, L2 Ridge, Echo State Reservoir), Triple-Barrier odds, Meta-Labeling, CPCV OOS accuracy, Q-Learning Q-values, and Sharpe ratio.")
             appendLine(telemetryBlock)
             appendLine("Keep projectedTargetLow < projectedTargetBase < projectedTargetHigh in $currCode calibrated to statistical volatility.")
         }
 
+        val econometricPrompt = buildString {
+            appendLine("ROLE: AI Econometric, Causal Inference & Tail-Risk Analyst.")
+            appendLine("Focus heavily on Kalman Filter fair value, Hurst Exponent regime persistence, Sample Entropy, Haar Wavelet trend energy, GARCH(1,1) vol expansion, Jump-Diffusion VaR/CVaR, Hawkes burst clusters, 1-Wasserstein shift, Granger causality lead score, cointegration spread Z, and Split-Conformal 80% intervals.")
+            appendLine(telemetryBlock)
+            appendLine("Keep projectedTargetLow < projectedTargetBase < projectedTargetHigh in $currCode tightly grounded in conformal quantile bounds and tail-risk symmetry.")
+        }
+
         val riskPrompt = buildString {
             appendLine("ROLE: AI Macro Sentiment & Risk Sentinel.")
-            appendLine("Focus heavily on TradingView institutional rating consensus, OBV accumulation/distribution, 52W valuation position, downside invalidation scenarios, and strict adherence to user risk limits.")
+            appendLine("Focus heavily on TradingView institutional rating consensus, cross-asset macro beta, Wasserstein drift, MC 95% CVaR downside tail, OBV accumulation/distribution, and strict adherence to user risk limits.")
             appendLine(telemetryBlock)
             appendLine("Keep projectedTargetLow < projectedTargetBase < projectedTargetHigh in $currCode with disciplined capital protection.")
         }
@@ -145,8 +172,8 @@ class AiForecastRepository {
                         model = technicalStrategistModel,
                         agentId = "tech_strategist",
                         agentName = "AI Technical Strategist",
-                        specialty = "Chart Structure, SMC & Momentum",
-                        weight = 0.34,
+                        specialty = "Chart Structure, SMC & Cycles",
+                        weight = 0.26,
                         prompt = techPrompt,
                         referencePrice = quote.price
                     )
@@ -155,10 +182,21 @@ class AiForecastRepository {
                     runAgentPrediction(
                         model = quantAnalystModel,
                         agentId = "quant_rl_analyst",
-                        agentName = "AI Quant & RL Analyst",
-                        specialty = "Q-Policy, Sharpe & Volatility Math",
-                        weight = 0.26,
+                        agentName = "AI Quant, Reservoir & RL",
+                        specialty = "4-Model Stack, Q-Policy & CPCV",
+                        weight = 0.22,
                         prompt = quantPrompt,
+                        referencePrice = quote.price
+                    )
+                }
+                val dEcon = async {
+                    runAgentPrediction(
+                        model = econometricTailRiskModel,
+                        agentId = "econometric_causal_analyst",
+                        agentName = "AI Econometric & Causal",
+                        specialty = "Kalman, Hurst, GARCH, Granger & CVaR",
+                        weight = 0.18,
+                        prompt = econometricPrompt,
                         referencePrice = quote.price
                     )
                 }
@@ -167,13 +205,13 @@ class AiForecastRepository {
                         model = riskSentinelModel,
                         agentId = "risk_sentinel",
                         agentName = "AI Macro & Risk Sentinel",
-                        specialty = "Sentiment, 52W Regime & Downside Guard",
-                        weight = 0.22,
+                        specialty = "Tail-Risk, Drift & Downside Guard",
+                        weight = 0.18,
                         prompt = riskPrompt,
                         referencePrice = quote.price
                     )
                 }
-                listOf(dTech.await(), dQuant.await(), dRisk.await())
+                listOf(dTech.await(), dQuant.await(), dEcon.await(), dRisk.await())
             }
         }
 
@@ -279,6 +317,7 @@ class AiForecastRepository {
         technicals: TechnicalAnalysisResult,
         rlPolicy: RlPolicyResult,
         riskProfile: RiskProfile,
+        quantPrediction: StrongPredictionResult?,
         curr: String,
         currCode: String
     ): String {
@@ -286,6 +325,7 @@ class AiForecastRepository {
         val kijun = technicals.ichimokuKijunSeries.lastOrNull { it != null }
         val squeezeMom = technicals.squeezeMomentumSeries.lastOrNull { it != null }
         val squeezeOn = technicals.squeezeOnSeries.lastOrNull { it != null }
+        val inst = quantPrediction?.institutionalReport
 
         return buildString {
             appendLine("ASSET: ${quote.symbol} (${quote.companyName}) | Currency: $currCode ($curr)")
@@ -296,6 +336,24 @@ class AiForecastRepository {
             appendLine("TV Consensus (All / MA / Osc): ${fmt(quote.tvRecommendAll)} / ${fmt(quote.tvRecommendMa)} / ${fmt(quote.tvRecommendOsc)}")
             appendLine("TV Sentiment Score: ${quote.sentimentScore} (${quote.sentimentLabel})")
             appendLine()
+            if (inst != null) {
+                appendLine("=== INSTITUTIONAL QUANT & VALIDATION ARCHITECTURE ===")
+                appendLine("Market Regime: ${inst.regime.label} (${inst.regimeConfidencePct}% conf)")
+                appendLine("Triple-Barrier Odds: ${inst.probabilityHeadline} | TP=${inst.tripleBarrier.tpFirstProbPct}%, Timeout=${inst.tripleBarrier.timeExpiryProbPct}%, SL=${inst.tripleBarrier.slFirstProbPct}% | Exp R=${fmt(inst.tripleBarrier.expectedPayoffR)}")
+                appendLine("Meta-Labeling Gate: ${inst.metaLabel.primarySignalLabel} -> ${if (inst.metaLabel.passedFilter) "PASSED" else "FILTERED"} (${inst.metaLabel.metaPassProbabilityPct}% pass prob) | ${inst.metaLabel.falsePositiveReductionNote}")
+                appendLine("Calibrated Stack Up-Prob: ${inst.calibratedUpProbPct}% (Raw ${inst.rawStackedUpProbPct}%) across [${inst.stackedModels.joinToString { "${it.modelFamily}: ${it.calibratedProbPct}%" }}]")
+                appendLine("CPCV Purged OOS Validation (${inst.cpcv.numSplits} folds, purge=${inst.cpcv.purgeBars}, embargo=${inst.cpcv.embargoBars}): Hit Rate=${inst.cpcv.outOfSampleHitRatePct}% | Brier Skill=${fmt(inst.cpcv.brierSkillScore)} | Pruned Decayed Features=${inst.cpcv.prunedDecayingFeatures.ifEmpty { listOf("None") }.joinToString()}")
+                appendLine("Stationarity & Microstructure: FracDiff(d=0.40) z=${fmt(inst.features.fracDiffZScore)} (${inst.features.stationarityScore}% stat) | Vol-Norm Move=${fmt(inst.features.volatilityNormalizedMove)} ATR | Order-Flow Imbalance=${fmt(inst.features.orderFlowImbalancePct)}% | Spread Ratio=${fmt(inst.features.spreadExpansionRatio)}x | Flow Toxicity=${inst.features.liquidityToxicityScore}/100")
+                appendLine("Cross-Asset Macro: ${inst.crossAsset.macroSummary}")
+                inst.signalProcessing?.let { sp ->
+                    appendLine("Signal Processing: Kalman Fair=$curr${fmt(sp.kalmanFairValue)} (z=${String.format(Locale.US, "%+.2f", sp.kalmanZScore)}) | Hurst=${fmt(sp.hurstExponent)} (${sp.hurstRegimeLabel}) | SampleEntropy=${fmt(sp.sampleEntropy)} | Haar Wavelet Trend Energy=${sp.waveletTrendEnergyPct}% | Fourier Cycle=${sp.dominantCyclePeriodBars} bars (${sp.cyclePhaseLabel})")
+                }
+                inst.stochasticAndCausal?.let { sc ->
+                    appendLine("Stochastic, Causal & Conformal: GARCH(1,1) AnnVol=${fmt(sc.garchAnnualizedVolPct)}% (${fmt(sc.volExpansionRatio)}x) | JumpIntensity=${sc.jumpIntensityPct}% | HawkesBurst=${sc.hawkesBurstScore}/100 | Wasserstein-1 Shift=${fmt(sc.wassersteinShiftScore)}σ | GrangerLead=${sc.grangerBenchmarkLeadScore}/100 | CointZ=${String.format(Locale.US, "%+.2f", sc.cointegrationSpreadZ)} | Split-Conformal 80%=[$curr${fmt(sc.conformalLowPrice)}..$curr${fmt(sc.conformalHighPrice)}] | MC 95% VaR=-${fmt(sc.mcVar95Pct)}% / CVaR=-${fmt(sc.mcCvar95Pct)}%")
+                }
+                appendLine("Drift & Human Escalation: Drift=${inst.driftAndEscalation.driftScorePct}% (Detected=${inst.driftAndEscalation.driftDetected}) | EscalateToHuman=${inst.driftAndEscalation.escalateToHuman} (${inst.driftAndEscalation.escalationReasons.joinToString().ifBlank { "No anomalies" }})")
+                appendLine()
+            }
             appendLine("=== TECHNICAL & PRO INDICATORS (OHLCV) ===")
             appendLine("Composite Score: ${technicals.compositeScore}/100 (${technicals.signalTier.label})")
             appendLine("RSI(14): ${fmt(technicals.rsi14)} | Stochastic %K/%D: ${fmt(technicals.stochK)}/${fmt(technicals.stochD)} | MFI(14): ${fmt(technicals.mfi14)}")

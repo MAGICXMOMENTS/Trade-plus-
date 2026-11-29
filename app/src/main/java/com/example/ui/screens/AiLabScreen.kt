@@ -51,6 +51,7 @@ import com.example.data.model.UiState
 import com.example.data.remote.currencyFor
 import com.example.quant.StrongPredictionResult
 import com.example.ui.components.ErrorCard
+import com.example.ui.components.InstitutionalQuantEdgeCard
 import com.example.ui.components.InteractivePositionCalculatorCard
 import com.example.ui.components.KeyLevelsAndPivotsCard
 import com.example.ui.components.LoadingCard
@@ -180,6 +181,15 @@ fun AiLabScreen(
                             currencySymbol = currency,
                             currentPrice = q.price
                         )
+                    }
+
+                    pred.institutionalReport?.let { instReport ->
+                        item {
+                            InstitutionalQuantEdgeCard(
+                                currency = currency,
+                                report = instReport
+                            )
+                        }
                     }
 
                     item {

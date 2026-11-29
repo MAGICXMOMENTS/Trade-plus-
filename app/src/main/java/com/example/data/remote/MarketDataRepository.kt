@@ -2,17 +2,21 @@ package com.example.data.remote
 
 import android.util.Log
 import com.example.data.model.ChartTimeframe
+import com.example.data.model.IntradayScanSetup
 import com.example.data.model.OhlcvBar
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.SymbolSearchResult
 import com.example.data.model.TechnicalAnalysisResult
 import com.example.data.model.TradingViewQuote
+import com.example.quant.BenchmarkSnapshot
+import com.example.quant.IntradayScannerEngine
 import com.example.quant.PredictionEngine
 import com.example.quant.RlTradingAgent
 import com.example.quant.StrongPredictionResult
 import com.example.quant.TechnicalIndicatorEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
@@ -49,6 +53,7 @@ class MarketDataRepository {
 
     private val quoteCache = ConcurrentHashMap<String, TradingViewQuote>()
     private val chartCache = ConcurrentHashMap<String, Pair<Long, HistoricalChartPayload>>()
+    private val benchmarkCache = ConcurrentHashMap<String, Pair<Long, BenchmarkSnapshot>>()
 
     suspend fun getMarketOverviewQuotes(
         extraSymbols: List<String> = emptyList(),
@@ -321,6 +326,12 @@ class MarketDataRepository {
             )
         }
 
+        val benchmarkSnapshot = try {
+            fetchBenchmarkSnapshot(isIndia = isIndianStock(tvQuote.exchange.ifBlank { targetEx }, cleanSymbol))
+        } catch (_: Exception) {
+            null
+        }
+
         val rlPolicy = RlTradingAgent.evaluatePolicy(
             symbol = cleanSymbol,
             bars = analysisBars,
@@ -333,7 +344,8 @@ class MarketDataRepository {
             tech = mergedTechnicals,
             rl = rlPolicy,
             quote = tvQuote,
-            currencySymbol = curr
+            currencySymbol = curr,
+            benchmark = benchmarkSnapshot
         )
 
         StockIntelligenceBundle(
@@ -343,6 +355,130 @@ class MarketDataRepository {
             rlPolicy = rlPolicy,
             prediction = prediction,
             timeframe = timeframe
+        )
+    }
+
+    private suspend fun fetchBenchmarkSnapshot(isIndia: Boolean): BenchmarkSnapshot? = withContext(Dispatchers.IO) {
+        val key = if (isIndia) "INDIA" else "US"
+        val now = System.currentTimeMillis()
+        benchmarkCache[key]?.takeIf { now - it.first < 120_000L }?.let { return@withContext it.second }
+
+        val benchSym = if (isIndia) "^NSEI" else "^GSPC"
+        val vixSym = if (isIndia) "^INDIAVIX" else "^VIX"
+
+        coroutineScope {
+            val benchDef = async {
+                try {
+                    yahooApi.fetchHistoricalChart(benchSym, "", ChartTimeframe.M3)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val vixDef = async {
+                try {
+                    yahooApi.fetchHistoricalChart(vixSym, "", ChartTimeframe.M1)
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val benchPayload = benchDef.await() ?: return@coroutineScope null
+            val vixPayload = vixDef.await()
+            val benchBars = benchPayload.bars
+            val benchChg = if (benchBars.size >= 2 && benchBars[benchBars.lastIndex - 1].close > 0.0) {
+                val prev = benchBars[benchBars.lastIndex - 1].close
+                ((benchBars.last().close - prev) / prev) * 100.0
+            } else 0.0
+            val vixBars = vixPayload?.bars.orEmpty()
+            val vixLvl = vixPayload?.regularMarketPrice?.takeIf { it > 0.0 } ?: vixBars.lastOrNull()?.close
+            val vixChg = if (vixBars.size >= 2 && vixBars[vixBars.lastIndex - 1].close > 0.0 && vixLvl != null) {
+                val prevV = vixBars[vixBars.lastIndex - 1].close
+                ((vixLvl - prevV) / prevV) * 100.0
+            } else null
+
+            BenchmarkSnapshot(
+                benchmarkSymbol = benchSym,
+                benchmarkBars = benchBars,
+                benchmarkChangePct = benchChg,
+                vixSymbol = vixSym,
+                vixLevel = vixLvl,
+                vixChangePct = vixChg
+            ).also { benchmarkCache[key] = now to it }
+        }
+    }
+
+    suspend fun scanIntradaySetups(
+        symbols: List<Pair<String, String>>,
+        timeframe: ChartTimeframe = ChartTimeframe.MIN5,
+        quotesMap: Map<String, TradingViewQuote> = emptyMap(),
+        forceRefresh: Boolean = true
+    ): List<IntradayScanSetup> = withContext(Dispatchers.IO) {
+        val defaultUniverse = listOf(
+            "RELIANCE" to "NSE",
+            "TCS" to "NSE",
+            "HDFCBANK" to "NSE",
+            "INFY" to "NSE",
+            "ICICIBANK" to "NSE",
+            "NVDA" to "NASDAQ",
+            "AAPL" to "NASDAQ",
+            "MSFT" to "NASDAQ",
+            "TSLA" to "NASDAQ",
+            "SPY" to "AMEX"
+        )
+        val targets = (symbols + defaultUniverse)
+            .map { it.first.trim().uppercase() to it.second.trim().uppercase() }
+            .filter { it.first.isNotBlank() }
+            .distinctBy { it.first.removeSuffix(".NS").removeSuffix(".BO") }
+            .take(10)
+
+        val scanTf = if (timeframe.isIntraday) timeframe else ChartTimeframe.MIN5
+        val now = System.currentTimeMillis()
+        val quotesBySym = quotesMap.toMutableMap()
+
+        // Ensure fresh quotes for targets lacking them
+        val needQuoteSyms = targets.map { it.first }.filter { sym ->
+            val bare = sym.removeSuffix(".NS").removeSuffix(".BO")
+            bare !in quotesBySym && sym !in quotesBySym
+        }
+        if (needQuoteSyms.isNotEmpty()) {
+            val prefEx = targets.filter { it.second.isNotBlank() }.associate { it.first to it.second }
+            try {
+                quotesBySym.putAll(getQuotesForSymbols(needQuoteSyms, prefEx))
+            } catch (_: Exception) {
+            }
+        }
+
+        coroutineScope {
+            targets.map { (sym, ex) ->
+                async {
+                    try {
+                        val bare = sym.removeSuffix(".NS").removeSuffix(".BO")
+                        val quote = quotesBySym[sym] ?: quotesBySym[bare] ?: quoteCache[sym] ?: quoteCache[bare]
+                        val resolvedEx = ex.ifBlank { quote?.exchange.orEmpty() }
+                        val cacheKey = "${sym}_${resolvedEx}_${scanTf.label}"
+                        val payload = if (!forceRefresh) {
+                            chartCache[cacheKey]?.takeIf { now - it.first < 4_000L }?.second
+                        } else {
+                            null
+                        } ?: yahooApi.fetchHistoricalChart(sym, resolvedEx, scanTf).also {
+                            chartCache[cacheKey] = now to it
+                        }
+                        IntradayScannerEngine.evaluateTicker(
+                            symbol = sym,
+                            exchange = resolvedEx.ifBlank { payload.exchangeName },
+                            companyName = quote?.companyName ?: sym,
+                            timeframe = scanTf,
+                            bars = payload.bars,
+                            quote = quote
+                        )
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Intraday scan skipped $sym: ${e.message}")
+                        null
+                    }
+                }
+            }.mapNotNull { it.await() }
+        }.sortedWith(
+            compareByDescending<IntradayScanSetup> { it.signalLabel.startsWith("STRONG") }
+                .thenByDescending { it.confluenceScore }
         )
     }
 
