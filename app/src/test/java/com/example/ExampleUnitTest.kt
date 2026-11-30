@@ -1,7 +1,15 @@
 package com.example
 
 import com.example.data.firebase.isPlaceholderFirebaseValue
+import com.example.data.model.AssetClass
 import com.example.data.model.ChartTimeframe
+import com.example.data.model.OhlcvBar
+import com.example.data.model.RealtimeTickUpdate
+import com.example.data.model.detectAssetClass
+import com.example.data.model.formatAssetNumber
+import com.example.data.model.resolveCurrencySymbol
+import com.example.data.model.toCanonicalTvTicker
+import com.example.data.remote.RealtimeMarketStreamService
 import com.example.data.remote.YahooFinanceApiService
 import org.junit.Assert.*
 import org.junit.Test
@@ -291,5 +299,101 @@ class ExampleUnitTest {
     assertTrue(result.conformalLowPrice!! < quote.price)
     assertTrue(result.conformalHighPrice!! > quote.price)
     assertTrue(result.tailRiskCvarNote.contains("CVaR"))
+  }
+
+  @Test
+  fun multiAssetDetectionCurrencyAndPrecision_coverAllTradingViewClasses() {
+    assertEquals(AssetClass.CRYPTO, detectAssetClass("BTCUSDT", "BINANCE"))
+    assertEquals(AssetClass.CRYPTO, detectAssetClass("PEPEUSDT", ""))
+    assertEquals(AssetClass.FOREX, detectAssetClass("EURUSD", "FX"))
+    assertEquals(AssetClass.COMMODITIES, detectAssetClass("XAUUSD", "OANDA"))
+    assertEquals(AssetClass.FUTURES, detectAssetClass("ES1!", "CME_MINI"))
+    assertEquals(AssetClass.INDICES, detectAssetClass("SPX", "SP"))
+    assertEquals(AssetClass.STOCKS, detectAssetClass("RELIANCE", "NSE"))
+
+    assertEquals("₹", resolveCurrencySymbol("NSE", "RELIANCE"))
+    assertEquals("$", resolveCurrencySymbol("NASDAQ", "NVDA"))
+    assertEquals("€", resolveCurrencySymbol("XETR", "SAP"))
+    assertEquals("£", resolveCurrencySymbol("LSE", "HSBA"))
+    assertEquals("¥", resolveCurrencySymbol("TSE", "7203"))
+    assertEquals("", resolveCurrencySymbol("FX", "EURUSD", AssetClass.FOREX))
+    assertEquals("₹", resolveCurrencySymbol("FX_IDC", "USDINR", AssetClass.FOREX))
+    assertEquals("", resolveCurrencySymbol("SP", "SPX", AssetClass.INDICES))
+
+    assertEquals("1.05420", formatAssetNumber(1.0542, "FX", "EURUSD"))
+    assertEquals("149.850", formatAssetNumber(149.85, "FX", "USDJPY"))
+    assertEquals("0.00001842", formatAssetNumber(0.00001842, "BINANCE", "PEPEUSDT"))
+    assertEquals("3.425", formatAssetNumber(3.425, "NYMEX", "NG1!"))
+    assertEquals("2,654.30", formatAssetNumber(2654.3, "OANDA", "XAUUSD", withThousands = true))
+  }
+
+  @Test
+  fun symbolMapping_handlesYahooAndCanonicalTradingViewTickers() {
+    assertEquals("GC=F", YahooFinanceApiService.toYahooSymbol("GC1!", "COMEX"))
+    assertEquals("ES=F", YahooFinanceApiService.toYahooSymbol("ES1!", "CME_MINI"))
+    assertEquals("BTC-USD", YahooFinanceApiService.toYahooSymbol("BTCUSDT", "BINANCE"))
+    assertEquals("EURUSD=X", YahooFinanceApiService.toYahooSymbol("EURUSD", "FX"))
+    assertEquals("^NSEI", YahooFinanceApiService.toYahooSymbol("NIFTY", "NSE"))
+
+    assertEquals("BINANCE:BTCUSDT", toCanonicalTvTicker("BTCUSDT"))
+    assertEquals("FX:EURUSD", toCanonicalTvTicker("EURUSD"))
+    assertEquals("CME_MINI:ES1!", toCanonicalTvTicker("ES1!"))
+    assertEquals("COMEX:GC1!", toCanonicalTvTicker("GC1!"))
+    assertEquals("NSE:RELIANCE", toCanonicalTvTicker("RELIANCE", "NSE"))
+  }
+
+  @Test
+  fun realtimeStream_parsesTvPacketsAndPatchesCandlesZeroDelay() {
+    val packet1 = RealtimeMarketStreamService.frameRawTvPacket("""{"m":"set_auth_token","p":["unauthorized_user_token"]}""")
+    val packet2 = RealtimeMarketStreamService.frameRawTvPacket("~h~42")
+    val parsed = RealtimeMarketStreamService.parseTvPackets(packet1 + packet2)
+    assertEquals(2, parsed.size)
+    assertTrue(parsed[0].contains("set_auth_token"))
+    assertEquals("~h~42", parsed[1])
+
+    assertEquals("BTCUSDT", RealtimeMarketStreamService.toBinancePair("BTC-USD", ""))
+    assertEquals("ETHUSDT", RealtimeMarketStreamService.toBinancePair("ETH", "BINANCE"))
+    assertNull(RealtimeMarketStreamService.toBinancePair("NVDA", "NASDAQ"))
+
+    val baseBars = listOf(
+      OhlcvBar(1_700_000_100L, 1.0500, 1.0520, 1.0490, 1.0510, 100L),
+      OhlcvBar(1_700_000_160L, 1.0510, 1.0530, 1.0505, 1.0522, 120L)
+    )
+    // Intra-candle bar tick updates high/low/close in place without appending a new bar
+    val sameCandleTick = RealtimeTickUpdate(
+      symbol = "EURUSD",
+      exchange = "FX",
+      tvTicker = "FX:EURUSD",
+      price = 1.0545,
+      bar = OhlcvBar(1_700_000_160L, 1.0510, 1.0548, 1.0505, 1.0545, 155L)
+    )
+    val (patchedSame, openedSame) = RealtimeMarketStreamService.patchBarsWithRealtimeTick(
+      bars = baseBars,
+      tick = sameCandleTick,
+      timeframe = ChartTimeframe.MIN1
+    )
+    assertFalse(openedSame)
+    assertEquals(2, patchedSame.size)
+    assertEquals(1.0548, patchedSame.last().high, 1e-6)
+    assertEquals(1.0545, patchedSame.last().close, 1e-6)
+    assertEquals(155L, patchedSame.last().volume)
+
+    // New 1m candle timestamp rolls cleanly onto the end of bars
+    val nextCandleTick = RealtimeTickUpdate(
+      symbol = "EURUSD",
+      exchange = "FX",
+      tvTicker = "FX:EURUSD",
+      price = 1.0550,
+      bar = OhlcvBar(1_700_000_220L, 1.0545, 1.0552, 1.0543, 1.0550, 20L)
+    )
+    val (patchedNew, openedNew) = RealtimeMarketStreamService.patchBarsWithRealtimeTick(
+      bars = patchedSame,
+      tick = nextCandleTick,
+      timeframe = ChartTimeframe.MIN1
+    )
+    assertTrue(openedNew)
+    assertEquals(3, patchedNew.size)
+    assertEquals(1_700_000_220L, patchedNew.last().timestampSec)
+    assertEquals(1.0550, patchedNew.last().close, 1e-6)
   }
 }

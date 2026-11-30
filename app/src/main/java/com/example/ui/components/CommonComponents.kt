@@ -60,6 +60,7 @@ import com.example.data.model.AlertType
 import com.example.data.model.Position
 import com.example.data.model.RlAction
 import com.example.data.model.SignalTier
+import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
@@ -650,4 +651,4 @@ fun AddRiskAlertDialog(
     )
 }
 
-private fun fmtInput(v: Double): String = String.format(Locale.US, "%.2f", v)
+private fun fmtInput(v: Double): String = formatAssetNumber(v)

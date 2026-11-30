@@ -63,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
+import com.example.data.model.formatAssetNumber
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -442,7 +443,7 @@ fun RiskAlertsScreen(
                                             style = MaterialTheme.typography.titleSmall
                                         )
                                         Text(
-                                            text = "Threshold: ${String.format(Locale.US, "%.2f", rule.thresholdValue)} ${rule.alertTypeEnum().unitHint}",
+                                            text = "Threshold: ${formatAssetNumber(rule.thresholdValue)} ${rule.alertTypeEnum().unitHint}",
                                             style = MonoNumericSmall,
                                             color = RiskAmber
                                         )

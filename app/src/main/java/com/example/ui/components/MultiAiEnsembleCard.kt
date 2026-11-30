@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AiAgentPrediction
 import com.example.data.model.AiForecastResult
 import com.example.data.model.PredictionDirectionVote
+import com.example.data.model.formatAssetNumber
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
 import com.example.ui.theme.BearCoral
@@ -582,4 +583,4 @@ private fun ConsensusTile(
     }
 }
 
-private fun fmtMoney(v: Double): String = String.format(Locale.US, "%,.2f", v)
+private fun fmtMoney(v: Double): String = formatAssetNumber(v, withThousands = true)

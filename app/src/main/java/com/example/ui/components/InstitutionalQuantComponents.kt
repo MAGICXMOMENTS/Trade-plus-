@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.InstitutionalQuantReport
 import com.example.data.model.MarketRegime
+import com.example.data.model.formatAssetNumber
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
 import com.example.ui.theme.BearCoral
@@ -540,4 +541,4 @@ fun InstitutionalQuantEdgeCard(
     }
 }
 
-private fun fmtQ(v: Double): String = String.format(Locale.US, "%.2f", abs(v))
+private fun fmtQ(v: Double): String = formatAssetNumber(abs(v))

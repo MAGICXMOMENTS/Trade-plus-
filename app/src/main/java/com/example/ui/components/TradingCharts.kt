@@ -2470,6 +2470,9 @@ fun RlEquityCurveChart(
             .background(TerminalSurface)
             .padding(12.dp)
     ) {
+        val benchPath = remember { Path() }
+        val stratPath = remember { Path() }
+        val fillPath = remember { Path() }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2507,9 +2510,9 @@ fun RlEquityCurveChart(
                     )
                 }
 
-                val benchPath = Path()
-                val stratPath = Path()
-                val fillPath = Path()
+                benchPath.reset()
+                stratPath.reset()
+                fillPath.reset()
                 val curveCount = min(strategyCurve.size, benchmarkCurve.size)
                 val stepX = plotW / (curveCount - 1).coerceAtLeast(1)
 

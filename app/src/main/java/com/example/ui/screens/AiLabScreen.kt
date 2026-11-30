@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.PositionStatus
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.UiState
+import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import com.example.quant.StrongPredictionResult
 import com.example.ui.components.ErrorCard
@@ -500,4 +501,4 @@ private fun MetricTile(
     }
 }
 
-private fun fmtMoney(v: Double): String = String.format(Locale.US, "%,.2f", v)
+private fun fmtMoney(v: Double): String = formatAssetNumber(v, withThousands = true)

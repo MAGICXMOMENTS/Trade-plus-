@@ -56,6 +56,7 @@ import com.example.data.model.IntradayScanSetup
 import com.example.data.model.PatternBotStatus
 import com.example.data.model.RecognizedPattern
 import com.example.data.model.UiState
+import com.example.data.model.formatAssetNumber
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
 import com.example.ui.theme.BearCoral
@@ -725,4 +726,4 @@ private fun PatternBotRow(
     }
 }
 
-private fun fmtNum(v: Double): String = String.format(Locale.US, "%.2f", v)
+private fun fmtNum(v: Double): String = formatAssetNumber(v)

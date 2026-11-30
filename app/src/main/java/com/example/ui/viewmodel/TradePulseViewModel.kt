@@ -377,6 +377,12 @@ class TradePulseViewModel(
         val tvTicker = initialBundle?.quote?.tvTicker
             ?: _liveQuoteMap.value[sym.uppercase()]?.tvTicker
             ?: ""
+        val baselineQuote = initialBundle?.quote ?: _liveQuoteMap.value[sym.uppercase()]
+        val baselinePrice = baselineQuote?.price ?: 0.0
+        val baselineChgPct = baselineQuote?.changePct ?: 0.0
+        val baselinePrevClose = if (baselinePrice > 0.0 && (1.0 + baselineChgPct / 100.0) > 0.05) {
+            baselinePrice / (1.0 + baselineChgPct / 100.0)
+        } else 0.0
 
         liveStreamJob = viewModelScope.launch {
             var lastAnalyticsRecomputeMs = System.currentTimeMillis()
@@ -404,9 +410,8 @@ class TradePulseViewModel(
                     timeframe = tf
                 )
                 val livePrice = tick.price.takeIf { it.isFinite() && it > 0.0 } ?: currentBundle.quote.price
-                val prevClose = currentBundle.quote.previousClose
-                val liveChgPct = tick.changePct ?: if (prevClose > 0.0) {
-                    ((livePrice - prevClose) / prevClose) * 100.0
+                val liveChgPct = tick.changePct ?: if (baselinePrevClose > 0.0) {
+                    ((livePrice - baselinePrevClose) / baselinePrevClose) * 100.0
                 } else {
                     currentBundle.quote.changePct
                 }

@@ -52,6 +52,7 @@ import com.example.data.model.AlertType
 import com.example.data.model.OhlcvBar
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.TechnicalAnalysisResult
+import com.example.data.model.formatAssetNumber
 import com.example.quant.StrongPredictionResult
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
@@ -110,13 +111,13 @@ fun FullScreenTradePlannerPanel(
 ) {
     val capital = capitalText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: defaultCapital
     val riskPct = riskPctText.toDoubleOrNull()?.coerceIn(0.1, 25.0) ?: defaultRiskPct
-    val entry = entryText.toDoubleOrNull()?.coerceAtLeast(0.01) ?: technicals.currentPrice
-    val stopLoss = stopLossText.toDoubleOrNull()?.coerceAtLeast(0.01) ?: technicals.stopLossLevel
-    val target = targetText.toDoubleOrNull()?.coerceAtLeast(0.01) ?: technicals.takeProfit1
+    val entry = entryText.toDoubleOrNull()?.coerceAtLeast(1e-7) ?: technicals.currentPrice
+    val stopLoss = stopLossText.toDoubleOrNull()?.coerceAtLeast(1e-7) ?: technicals.stopLossLevel
+    val target = targetText.toDoubleOrNull()?.coerceAtLeast(1e-7) ?: technicals.takeProfit1
 
     val maxRiskCash = capital * (riskPct / 100.0)
-    val riskPerShare = abs(entry - stopLoss).coerceAtLeast(0.01)
-    val rewardPerShare = abs(target - entry).coerceAtLeast(0.01)
+    val riskPerShare = abs(entry - stopLoss).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
+    val rewardPerShare = abs(target - entry).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
     val shares = floor(maxRiskCash / riskPerShare).toInt().coerceAtLeast(1)
     val requiredCapital = shares * entry
     val potentialProfit = shares * rewardPerShare
@@ -208,9 +209,9 @@ fun FullScreenTradePlannerPanel(
             FilterChip(
                 selected = false,
                 onClick = {
-                    onEntryChange(fmt2(technicals.currentPrice))
-                    onStopLossChange(fmt2(technicals.stopLossLevel))
-                    onTargetChange(fmt2(technicals.takeProfit1))
+                    onEntryChange(formatAssetNumber(technicals.currentPrice, symbol = symbol))
+                    onStopLossChange(formatAssetNumber(technicals.stopLossLevel, symbol = symbol))
+                    onTargetChange(formatAssetNumber(technicals.takeProfit1, symbol = symbol))
                 },
                 label = { Text("Reset Auto ATR") }
             )
@@ -219,25 +220,25 @@ fun FullScreenTradePlannerPanel(
                 onClick = {
                     val sl = if (isLong) technicals.pivotLevels.s1.coerceAtMost(entry * 0.992)
                     else technicals.pivotLevels.r1.coerceAtLeast(entry * 1.008)
-                    onStopLossChange(fmt2(sl))
+                    onStopLossChange(formatAssetNumber(sl, symbol = symbol))
                 },
                 label = { Text(if (isLong) "S1 Pivot SL" else "R1 Pivot SL") }
             )
             FilterChip(
                 selected = false,
                 onClick = {
-                    val dist = abs(entry - stopLoss).coerceAtLeast(0.01)
-                    val tp = if (isLong) entry + dist * 2.0 else (entry - dist * 2.0).coerceAtLeast(0.01)
-                    onTargetChange(fmt2(tp))
+                    val dist = abs(entry - stopLoss).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
+                    val tp = if (isLong) entry + dist * 2.0 else (entry - dist * 2.0).coerceAtLeast(1e-7)
+                    onTargetChange(formatAssetNumber(tp, symbol = symbol))
                 },
                 label = { Text("2:1 Target") }
             )
             FilterChip(
                 selected = false,
                 onClick = {
-                    val dist = abs(entry - stopLoss).coerceAtLeast(0.01)
-                    val tp = if (isLong) entry + dist * 3.0 else (entry - dist * 3.0).coerceAtLeast(0.01)
-                    onTargetChange(fmt2(tp))
+                    val dist = abs(entry - stopLoss).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
+                    val tp = if (isLong) entry + dist * 3.0 else (entry - dist * 3.0).coerceAtLeast(1e-7)
+                    onTargetChange(formatAssetNumber(tp, symbol = symbol))
                 },
                 label = { Text("3:1 Target") }
             )
@@ -306,7 +307,7 @@ fun FullScreenTradePlannerPanel(
         }
 
         Text(
-            text = "Breakeven win rate needed: ${String.format(Locale.US, "%.0f%%", breakevenWinRatePct)} • Per-share risk: $currencySymbol${fmt2(riskPerShare)}",
+            text = "Breakeven win rate needed: ${String.format(Locale.US, "%.0f%%", breakevenWinRatePct)} • Per-share risk: $currencySymbol${formatAssetNumber(riskPerShare, symbol = symbol)}",
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary
         )
@@ -362,11 +363,12 @@ fun FullScreenOrderFlowAndLevelsPanel(
     onCreateLevelAlert: (AlertType, Double, String) -> Unit
 ) {
     val lastBar = bars.lastOrNull()
-    val price = technicals.currentPrice.coerceAtLeast(0.01)
+    val sym = technicals.symbol
+    val price = technicals.currentPrice.coerceAtLeast(1e-7)
     val recent20 = remember(bars) { bars.takeLast(20) }
     val rangeLow = remember(recent20) { recent20.minOfOrNull { it.low } ?: price }
     val rangeHigh = remember(recent20) { recent20.maxOfOrNull { it.high } ?: price }
-    val rangePos = ((price - rangeLow) / (rangeHigh - rangeLow).coerceAtLeast(0.0001)).toFloat().coerceIn(0f, 1f)
+    val rangePos = ((price - rangeLow) / (rangeHigh - rangeLow).coerceAtLeast(1e-7)).toFloat().coerceIn(0f, 1f)
 
     val (bullVol, totalVol) = remember(recent20) {
         var bull = 0.0
@@ -379,7 +381,7 @@ fun FullScreenOrderFlowAndLevelsPanel(
         bull to total.coerceAtLeast(1.0)
     }
     val buyPressureFrac = (bullVol / totalVol).toFloat().coerceIn(0.05f, 0.95f)
-    val vwapSpreadPct = ((price - technicals.vwap) / technicals.vwap.coerceAtLeast(0.01)) * 100.0
+    val vwapSpreadPct = ((price - technicals.vwap) / technicals.vwap.coerceAtLeast(1e-7)) * 100.0
     val atrPct = (technicals.atr14 / price) * 100.0
     val instFeatures = prediction.institutionalReport?.features
 
@@ -445,7 +447,7 @@ fun FullScreenOrderFlowAndLevelsPanel(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "20-Bar Range: $currencySymbol${fmt2(rangeLow)} – $currencySymbol${fmt2(rangeHigh)}",
+                    text = "20-Bar Range: $currencySymbol${formatAssetNumber(rangeLow, symbol = sym)} – $currencySymbol${formatAssetNumber(rangeHigh, symbol = sym)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )
@@ -532,7 +534,7 @@ fun FullScreenOrderFlowAndLevelsPanel(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                     Text(
-                        text = "$currencySymbol${fmt2(lvl)} (${String.format(Locale.US, "%+.2f%%", distPct)})",
+                        text = "$currencySymbol${formatAssetNumber(lvl, symbol = sym)} (${String.format(Locale.US, "%+.2f%%", distPct)})",
                         style = MonoNumericSmall,
                         color = accent,
                         fontWeight = FontWeight.SemiBold
@@ -757,14 +759,14 @@ fun FullScreenSignalsAndPatternsPanel(
                         )
                         Text(
                             text = "${dateFmt.format(Date(m.timestampSec * 1000L))} • Score ${m.score}/100" +
-                                (m.stopLossPrice?.let { " • SL $currencySymbol${fmt2(it)}" }.orEmpty()) +
-                                (m.targetPrice?.let { " • TP $currencySymbol${fmt2(it)}" }.orEmpty()),
+                                (m.stopLossPrice?.let { " • SL $currencySymbol${formatAssetNumber(it, symbol = technicals.symbol)}" }.orEmpty()) +
+                                (m.targetPrice?.let { " • TP $currencySymbol${formatAssetNumber(it, symbol = technicals.symbol)}" }.orEmpty()),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted
                         )
                     }
                     Text(
-                        text = "$currencySymbol${fmt2(m.price)}",
+                        text = "$currencySymbol${formatAssetNumber(m.price, symbol = technicals.symbol)}",
                         style = MonoNumericSmall,
                         color = color,
                         fontWeight = FontWeight.Bold

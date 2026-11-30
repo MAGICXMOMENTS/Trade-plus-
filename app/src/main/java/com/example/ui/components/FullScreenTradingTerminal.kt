@@ -80,6 +80,7 @@ import com.example.data.model.ChartTrendDrawing
 import com.example.data.model.OscillatorType
 import com.example.data.model.RiskProfile
 import com.example.data.model.WatchlistStock
+import com.example.data.model.formatAssetNumber
 import com.example.data.remote.StockIntelligenceBundle
 import com.example.data.remote.currencyFor
 import com.example.ui.theme.AiCyan
@@ -105,13 +106,22 @@ import kotlin.math.floor
 private val QuickTerminalTickers = listOf(
     "NVDA" to "NASDAQ",
     "AAPL" to "NASDAQ",
-    "MSFT" to "NASDAQ",
     "TSLA" to "NASDAQ",
     "SPY" to "AMEX",
+    "BTCUSDT" to "BINANCE",
+    "ETHUSDT" to "BINANCE",
+    "SOLUSDT" to "BINANCE",
+    "EURUSD" to "FX",
+    "USDINR" to "FX_IDC",
+    "XAUUSD" to "OANDA",
+    "USOIL" to "TVC",
+    "ES1!" to "CME_MINI",
+    "NQ1!" to "CME_MINI",
+    "GC1!" to "COMEX",
+    "CL1!" to "NYMEX",
+    "NIFTY" to "NSE",
     "RELIANCE" to "NSE",
-    "TCS" to "NSE",
-    "HDFCBANK" to "NSE",
-    "INFY" to "NSE"
+    "TCS" to "NSE"
 )
 
 @Composable
@@ -214,13 +224,13 @@ fun FullScreenTradingViewTerminal(
         mutableStateOf(String.format(Locale.US, "%.1f", riskProfile.defaultRiskPerTradePct.coerceIn(0.2, 10.0)))
     }
     var entryText by remember(q.symbol, tech.currentPrice) {
-        mutableStateOf(String.format(Locale.US, "%.2f", tech.currentPrice))
+        mutableStateOf(formatAssetNumber(tech.currentPrice, q.exchange, q.symbol))
     }
     var stopLossText by remember(q.symbol, tech.stopLossLevel) {
-        mutableStateOf(String.format(Locale.US, "%.2f", tech.stopLossLevel))
+        mutableStateOf(formatAssetNumber(tech.stopLossLevel, q.exchange, q.symbol))
     }
     var targetText by remember(q.symbol, tech.takeProfit1) {
-        mutableStateOf(String.format(Locale.US, "%.2f", tech.takeProfit1))
+        mutableStateOf(formatAssetNumber(tech.takeProfit1, q.exchange, q.symbol))
     }
 
     val livePositionOverlay = remember(
@@ -243,11 +253,11 @@ fun FullScreenTradingViewTerminal(
         else {
             val cap = capitalText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: riskProfile.accountCapital
             val rPct = riskPctText.toDoubleOrNull()?.coerceIn(0.1, 25.0) ?: riskProfile.defaultRiskPerTradePct
-            val ent = entryText.toDoubleOrNull()?.coerceAtLeast(0.01) ?: tech.currentPrice
-            val sl = stopLossText.toDoubleOrNull()?.coerceAtLeast(0.01) ?: tech.stopLossLevel
-            val tp = targetText.toDoubleOrNull()?.coerceAtLeast(0.01) ?: tech.takeProfit1
-            val rps = abs(ent - sl).coerceAtLeast(0.01)
-            val rewPs = abs(tp - ent).coerceAtLeast(0.01)
+            val ent = entryText.toDoubleOrNull()?.coerceAtLeast(1e-7) ?: tech.currentPrice
+            val sl = stopLossText.toDoubleOrNull()?.coerceAtLeast(1e-7) ?: tech.stopLossLevel
+            val tp = targetText.toDoubleOrNull()?.coerceAtLeast(1e-7) ?: tech.takeProfit1
+            val rps = abs(ent - sl).coerceAtLeast((ent * 0.0001).coerceAtLeast(1e-7))
+            val rewPs = abs(tp - ent).coerceAtLeast((ent * 0.0001).coerceAtLeast(1e-7))
             val sh = floor((cap * (rPct / 100.0)) / rps).toInt().coerceAtLeast(1)
             ChartPositionOverlay(
                 isLong = plannerIsLong,
@@ -326,7 +336,7 @@ fun FullScreenTradingViewTerminal(
                                     )
                                 }
                                 Text(
-                                    text = "$currency${fmt2(q.price)} (${String.format(Locale.US, "%+.2f%%", q.changePct)})  •  SL $currency${fmt2(tech.stopLossLevel)}",
+                                    text = "$currency${formatAssetNumber(q.price, q.exchange, q.symbol, withThousands = true)} (${String.format(Locale.US, "%+.2f%%", q.changePct)})  •  SL $currency${formatAssetNumber(tech.stopLossLevel, q.exchange, q.symbol)}",
                                     style = MonoNumericSmall,
                                     color = if (q.changePct >= 0.0) BullEmerald else BearCoral,
                                     maxLines = 1
@@ -496,9 +506,9 @@ fun FullScreenTradingViewTerminal(
                         onClick = {
                             plannerIsLong = true
                             val defaultRisk = abs(tech.currentPrice - tech.stopLossLevel).coerceAtLeast(tech.atr14 * 1.4)
-                            entryText = fmt2(tech.currentPrice)
-                            stopLossText = fmt2((tech.currentPrice - defaultRisk).coerceAtLeast(0.01))
-                            targetText = fmt2(tech.currentPrice + defaultRisk * 2.0)
+                            entryText = formatAssetNumber(tech.currentPrice, q.exchange, q.symbol)
+                            stopLossText = formatAssetNumber((tech.currentPrice - defaultRisk).coerceAtLeast(1e-7), q.exchange, q.symbol)
+                            targetText = formatAssetNumber(tech.currentPrice + defaultRisk * 2.0, q.exchange, q.symbol)
                             showPositionBoxOnChart = true
                             activeDrawingTool = ChartDrawingTool.LONG_POSITION
                         },
@@ -512,9 +522,9 @@ fun FullScreenTradingViewTerminal(
                         onClick = {
                             plannerIsLong = false
                             val defaultRisk = tech.atr14.coerceAtLeast(tech.currentPrice * 0.015)
-                            entryText = fmt2(tech.currentPrice)
-                            stopLossText = fmt2(tech.currentPrice + defaultRisk * 1.5)
-                            targetText = fmt2((tech.currentPrice - defaultRisk * 3.0).coerceAtLeast(0.01))
+                            entryText = formatAssetNumber(tech.currentPrice, q.exchange, q.symbol)
+                            stopLossText = formatAssetNumber(tech.currentPrice + defaultRisk * 1.5, q.exchange, q.symbol)
+                            targetText = formatAssetNumber((tech.currentPrice - defaultRisk * 3.0).coerceAtLeast(1e-7), q.exchange, q.symbol)
                             showPositionBoxOnChart = true
                             activeDrawingTool = ChartDrawingTool.SHORT_POSITION
                         },
@@ -595,7 +605,7 @@ fun FullScreenTradingViewTerminal(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = drawingHint ?: "Level @ $currency${fmt2(latestHLine!!.price)} placed",
+                            text = drawingHint ?: "Level @ $currency${formatAssetNumber(latestHLine!!.price, q.exchange, q.symbol)} placed",
                             style = MaterialTheme.typography.labelSmall,
                             color = AiCyan,
                             modifier = Modifier.weight(1f)
@@ -617,7 +627,7 @@ fun FullScreenTradingViewTerminal(
                                     }
                             ) {
                                 Text(
-                                    text = "Alert @ $currency${fmt2(latestHLine.price)}",
+                                    text = "Alert @ $currency${formatAssetNumber(latestHLine.price, q.exchange, q.symbol)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = RiskAmber,
                                     fontWeight = FontWeight.Bold,
@@ -730,6 +740,7 @@ fun FullScreenTradingViewTerminal(
                                     bars = bundle.bars,
                                     technicals = tech,
                                     currencySymbol = currency,
+                                    exchangeHint = q.exchange,
                                     timeframe = bundle.timeframe,
                                     predictedUp = predictedUp,
                                     showBollinger = showBollinger,
@@ -784,13 +795,13 @@ fun FullScreenTradingViewTerminal(
                                             .coerceAtLeast(tech.atr14 * 1.2)
                                         val rewardDist = abs((targetText.toDoubleOrNull() ?: tech.takeProfit1) - (entryText.toDoubleOrNull() ?: tech.currentPrice))
                                             .coerceAtLeast(riskDist * 1.8)
-                                        entryText = fmt2(tappedPrice)
+                                        entryText = formatAssetNumber(tappedPrice, q.exchange, q.symbol)
                                         if (plannerIsLong) {
-                                            stopLossText = fmt2((tappedPrice - riskDist).coerceAtLeast(0.01))
-                                            targetText = fmt2(tappedPrice + rewardDist)
+                                            stopLossText = formatAssetNumber((tappedPrice - riskDist).coerceAtLeast(1e-7), q.exchange, q.symbol)
+                                            targetText = formatAssetNumber(tappedPrice + rewardDist, q.exchange, q.symbol)
                                         } else {
-                                            stopLossText = fmt2(tappedPrice + riskDist)
-                                            targetText = fmt2((tappedPrice - rewardDist).coerceAtLeast(0.01))
+                                            stopLossText = formatAssetNumber(tappedPrice + riskDist, q.exchange, q.symbol)
+                                            targetText = formatAssetNumber((tappedPrice - rewardDist).coerceAtLeast(1e-7), q.exchange, q.symbol)
                                         }
                                         showPositionBoxOnChart = true
                                     },
@@ -863,6 +874,7 @@ fun FullScreenTradingViewTerminal(
                                 bars = bundle.bars,
                                 technicals = tech,
                                 currencySymbol = currency,
+                                exchangeHint = q.exchange,
                                 timeframe = bundle.timeframe,
                                 predictedUp = predictedUp,
                                 showBollinger = showBollinger,
@@ -917,13 +929,13 @@ fun FullScreenTradingViewTerminal(
                                         .coerceAtLeast(tech.atr14 * 1.2)
                                     val rewardDist = abs((targetText.toDoubleOrNull() ?: tech.takeProfit1) - (entryText.toDoubleOrNull() ?: tech.currentPrice))
                                         .coerceAtLeast(riskDist * 1.8)
-                                    entryText = fmt2(tappedPrice)
+                                    entryText = formatAssetNumber(tappedPrice, q.exchange, q.symbol)
                                     if (plannerIsLong) {
-                                        stopLossText = fmt2((tappedPrice - riskDist).coerceAtLeast(0.01))
-                                        targetText = fmt2(tappedPrice + rewardDist)
+                                        stopLossText = formatAssetNumber((tappedPrice - riskDist).coerceAtLeast(1e-7), q.exchange, q.symbol)
+                                        targetText = formatAssetNumber(tappedPrice + rewardDist, q.exchange, q.symbol)
                                     } else {
-                                        stopLossText = fmt2(tappedPrice + riskDist)
-                                        targetText = fmt2((tappedPrice - rewardDist).coerceAtLeast(0.01))
+                                        stopLossText = formatAssetNumber(tappedPrice + riskDist, q.exchange, q.symbol)
+                                        targetText = formatAssetNumber((tappedPrice - rewardDist).coerceAtLeast(1e-7), q.exchange, q.symbol)
                                     }
                                     showPositionBoxOnChart = true
                                 },
