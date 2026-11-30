@@ -10,6 +10,7 @@ import com.example.data.model.AlertType
 import com.example.data.model.AssetClass
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.IntradayScanSetup
+import com.example.data.model.OscillatorType
 import com.example.data.model.Position
 import com.example.data.model.PositionStatus
 import com.example.data.model.RiskAlertRule
@@ -127,6 +128,24 @@ class TradePulseViewModel(
 
     private val _lastChartUpdatedMs = MutableStateFlow(0L)
     val lastChartUpdatedMs: StateFlow<Long> = _lastChartUpdatedMs.asStateFlow()
+
+    private val _isChartLoading = MutableStateFlow(false)
+    val isChartLoading: StateFlow<Boolean> = _isChartLoading.asStateFlow()
+
+    private val _isFullScreenChartOpen = MutableStateFlow(false)
+    val isFullScreenChartOpen: StateFlow<Boolean> = _isFullScreenChartOpen.asStateFlow()
+
+    private val _chartPrefs = MutableStateFlow(ChartDisplayPrefs())
+    val chartPrefs: StateFlow<ChartDisplayPrefs> = _chartPrefs.asStateFlow()
+
+    private val _selectedChartBarIdx = MutableStateFlow<Int?>(null)
+    val selectedChartBarIdx: StateFlow<Int?> = _selectedChartBarIdx.asStateFlow()
+
+    private val _chartVisibleStart = MutableStateFlow(0)
+    val chartVisibleStart: StateFlow<Int> = _chartVisibleStart.asStateFlow()
+
+    private val _chartVisibleCount = MutableStateFlow<Int?>(null)
+    val chartVisibleCount: StateFlow<Int?> = _chartVisibleCount.asStateFlow()
 
     private val _scannerTimeframe = MutableStateFlow(ChartTimeframe.MIN5)
     val scannerTimeframe: StateFlow<ChartTimeframe> = _scannerTimeframe.asStateFlow()
@@ -335,6 +354,9 @@ class TradePulseViewModel(
         _selectedSymbol.value = clean
         _selectedExchange.value = resolvedExchange
         _selectedTimeframe.value = timeframe
+        _selectedChartBarIdx.value = null
+        _chartVisibleStart.value = 0
+        _chartVisibleCount.value = null
         if (changedSymbol) {
             _aiForecastState.value = UiState.Idle
         }
@@ -346,10 +368,44 @@ class TradePulseViewModel(
 
     fun selectTimeframe(timeframe: ChartTimeframe) {
         _selectedTimeframe.value = timeframe
+        _selectedChartBarIdx.value = null
+        _chartVisibleStart.value = 0
+        _chartVisibleCount.value = null
         loadStockIntelligence(_selectedSymbol.value, _selectedExchange.value, timeframe)
         if (liveStreamDesired && _isLiveChartEnabled.value) {
             startLiveChartStream()
         }
+    }
+
+    fun openFullScreenChart(
+        symbol: String? = null,
+        exchange: String = "",
+        timeframe: ChartTimeframe? = null
+    ) {
+        if (!symbol.isNullOrBlank()) {
+            selectStock(symbol, exchange, timeframe ?: _selectedTimeframe.value)
+        }
+        _isFullScreenChartOpen.value = true
+        if (_isLiveChartEnabled.value && !liveStreamDesired) {
+            startLiveChartStream()
+        }
+    }
+
+    fun closeFullScreenChart() {
+        _isFullScreenChartOpen.value = false
+    }
+
+    fun updateChartPrefs(transform: (ChartDisplayPrefs) -> ChartDisplayPrefs) {
+        _chartPrefs.value = transform(_chartPrefs.value)
+    }
+
+    fun setSelectedChartBarIdx(index: Int?) {
+        _selectedChartBarIdx.value = index
+    }
+
+    fun setChartViewport(startIndex: Int, visibleCount: Int) {
+        _chartVisibleStart.value = startIndex
+        _chartVisibleCount.value = visibleCount
     }
 
     fun toggleLiveChart() {
@@ -491,9 +547,11 @@ class TradePulseViewModel(
     ) {
         intelligenceJob?.cancel()
         intelligenceJob = viewModelScope.launch {
-            if (_stockIntelligenceState.value !is UiState.Success || !forceRefresh) {
+            val hasLoadedData = _stockIntelligenceState.value is UiState.Success
+            if (!hasLoadedData) {
                 _stockIntelligenceState.value = UiState.Loading
             }
+            _isChartLoading.value = true
             try {
                 val bundle = marketRepo.loadStockIntelligence(symbol, exchange, timeframe, forceRefresh)
                 if (_selectedExchange.value.isBlank() && bundle.quote.exchange.isNotBlank()) {
@@ -508,13 +566,15 @@ class TradePulseViewModel(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to load intelligence for $symbol", e)
-                if (_stockIntelligenceState.value !is UiState.Success || !forceRefresh) {
+                if (!hasLoadedData) {
                     _stockIntelligenceState.value = UiState.Error(
                         e.localizedMessage ?: "Unable to fetch historical data for $symbol."
                     )
                 } else {
                     _feedbackMessage.value = e.localizedMessage ?: "Live chart refresh failed"
                 }
+            } finally {
+                _isChartLoading.value = false
             }
         }
     }
@@ -752,3 +812,17 @@ class TradePulseViewModel(
         private const val STOP_TIMEOUT_MS = 5000L
     }
 }
+
+data class ChartDisplayPrefs(
+    val selectedOscillator: OscillatorType = OscillatorType.RSI,
+    val showBollinger: Boolean = true,
+    val showVwap: Boolean = true,
+    val showSupertrend: Boolean = true,
+    val showFibonacci: Boolean = false,
+    val showTrendlines: Boolean = true,
+    val showAutoPatterns: Boolean = true,
+    val showVolumeProfile: Boolean = true,
+    val showIchimoku: Boolean = false,
+    val showSmartMoney: Boolean = false,
+    val showBuySellMarkers: Boolean = true
+)

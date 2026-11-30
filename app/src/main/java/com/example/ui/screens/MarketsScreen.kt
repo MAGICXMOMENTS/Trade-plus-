@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,22 +27,25 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -49,9 +54,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.AlertType
@@ -62,10 +69,13 @@ import com.example.data.model.UiState
 import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import com.example.data.remote.isIndianStock
+import com.example.ui.components.CompactPillTab
 import com.example.ui.components.ErrorCard
 import com.example.ui.components.LiveIntradayScannerSection
 import com.example.ui.components.LoadingCard
 import com.example.ui.components.SentimentBar
+import com.example.ui.components.TerminalSectionHeader
+import com.example.ui.components.TerminalSegmentedTabBar
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
 import com.example.ui.theme.BearCoral
@@ -75,6 +85,7 @@ import com.example.ui.theme.BullEmeraldDim
 import com.example.ui.theme.MonoNumericMedium
 import com.example.ui.theme.MonoNumericSmall
 import com.example.ui.theme.RiskAmber
+import com.example.ui.theme.RiskAmberDim
 import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalSurface
 import com.example.ui.theme.TerminalSurfaceElevated
@@ -84,8 +95,14 @@ import com.example.ui.viewmodel.TradePulseViewModel
 import com.example.worker.AlertMonitorScheduler
 import java.util.Locale
 
-private enum class MarketFilter(val label: String) {
-    ALL("All Markets"),
+private enum class MarketsWorkspaceTab(val label: String) {
+    MARKETS("Markets"),
+    INTRADAY("Scanner"),
+    WATCHLIST("Watchlist")
+}
+
+private enum class AssetScopeFilter(val label: String) {
+    ALL("All"),
     STOCKS("Stocks"),
     CRYPTO("Crypto"),
     FOREX("Forex"),
@@ -93,8 +110,11 @@ private enum class MarketFilter(val label: String) {
     FUTURES("Futures"),
     INDICES("Indices"),
     INDIA("India NSE"),
-    US("US Stocks"),
-    WATCHLIST("Watchlist"),
+    US("US")
+}
+
+private enum class TechnicalScreenerFilter(val label: String) {
+    ALL("All Signals"),
     BULLISH("Bullish Consensus"),
     OVERSOLD("RSI < 38"),
     MOMENTUM("High Volume"),
@@ -102,27 +122,33 @@ private enum class MarketFilter(val label: String) {
     HIGH_VOL("High Volatility")
 }
 
+private data class QuickTickerPreset(
+    val symbol: String,
+    val exchange: String,
+    val assetScope: AssetScopeFilter
+)
+
 private val QuickStockPresets = listOf(
-    "BTCUSDT" to "BINANCE",
-    "ETHUSDT" to "BINANCE",
-    "SOLUSDT" to "BINANCE",
-    "EURUSD" to "FX",
-    "USDINR" to "FX_IDC",
-    "USDJPY" to "FX",
-    "XAUUSD" to "OANDA",
-    "USOIL" to "TVC",
-    "ES1!" to "CME_MINI",
-    "NQ1!" to "CME_MINI",
-    "GC1!" to "COMEX",
-    "CL1!" to "NYMEX",
-    "NIFTY" to "NSE",
-    "SPX" to "SP",
-    "RELIANCE" to "NSE",
-    "TCS" to "NSE",
-    "HDFCBANK" to "NSE",
-    "NVDA" to "NASDAQ",
-    "AAPL" to "NASDAQ",
-    "TSLA" to "NASDAQ"
+    QuickTickerPreset("NVDA", "NASDAQ", AssetScopeFilter.US),
+    QuickTickerPreset("AAPL", "NASDAQ", AssetScopeFilter.US),
+    QuickTickerPreset("BTCUSDT", "BINANCE", AssetScopeFilter.CRYPTO),
+    QuickTickerPreset("ETHUSDT", "BINANCE", AssetScopeFilter.CRYPTO),
+    QuickTickerPreset("SOLUSDT", "BINANCE", AssetScopeFilter.CRYPTO),
+    QuickTickerPreset("EURUSD", "FX", AssetScopeFilter.FOREX),
+    QuickTickerPreset("USDINR", "FX_IDC", AssetScopeFilter.FOREX),
+    QuickTickerPreset("USDJPY", "FX", AssetScopeFilter.FOREX),
+    QuickTickerPreset("XAUUSD", "OANDA", AssetScopeFilter.COMMODITIES),
+    QuickTickerPreset("USOIL", "TVC", AssetScopeFilter.COMMODITIES),
+    QuickTickerPreset("ES1!", "CME_MINI", AssetScopeFilter.FUTURES),
+    QuickTickerPreset("NQ1!", "CME_MINI", AssetScopeFilter.FUTURES),
+    QuickTickerPreset("GC1!", "COMEX", AssetScopeFilter.FUTURES),
+    QuickTickerPreset("CL1!", "NYMEX", AssetScopeFilter.FUTURES),
+    QuickTickerPreset("NIFTY", "NSE", AssetScopeFilter.INDICES),
+    QuickTickerPreset("SPX", "SP", AssetScopeFilter.INDICES),
+    QuickTickerPreset("RELIANCE", "NSE", AssetScopeFilter.INDIA),
+    QuickTickerPreset("TCS", "NSE", AssetScopeFilter.INDIA),
+    QuickTickerPreset("HDFCBANK", "NSE", AssetScopeFilter.INDIA),
+    QuickTickerPreset("TSLA", "NASDAQ", AssetScopeFilter.US)
 )
 
 @Composable
@@ -146,10 +172,31 @@ fun MarketsScreen(
         onDispose { viewModel.stopLiveIntradayScanner() }
     }
 
-    var selectedFilter by remember { mutableStateOf(MarketFilter.ALL) }
+    var workspaceTab by remember { mutableStateOf(MarketsWorkspaceTab.MARKETS) }
+    var assetScope by remember { mutableStateOf(AssetScopeFilter.ALL) }
+    var screenerFilter by remember { mutableStateOf(TechnicalScreenerFilter.ALL) }
+    var showScreenerMenu by remember { mutableStateOf(false) }
 
     val watchlistSet = remember(watchlistUi) {
         (watchlistUi as? UiState.Success)?.data?.map { it.symbol.uppercase() }?.toSet().orEmpty()
+    }
+
+    val scopedPresets = remember(assetScope) {
+        when (assetScope) {
+            AssetScopeFilter.ALL -> listOf(
+                QuickTickerPreset("NVDA", "NASDAQ", AssetScopeFilter.US),
+                QuickTickerPreset("BTCUSDT", "BINANCE", AssetScopeFilter.CRYPTO),
+                QuickTickerPreset("EURUSD", "FX", AssetScopeFilter.FOREX),
+                QuickTickerPreset("XAUUSD", "OANDA", AssetScopeFilter.COMMODITIES),
+                QuickTickerPreset("ES1!", "CME_MINI", AssetScopeFilter.FUTURES),
+                QuickTickerPreset("NIFTY", "NSE", AssetScopeFilter.INDICES),
+                QuickTickerPreset("RELIANCE", "NSE", AssetScopeFilter.INDIA)
+            )
+            AssetScopeFilter.STOCKS -> QuickStockPresets.filter {
+                it.assetScope == AssetScopeFilter.US || it.assetScope == AssetScopeFilter.INDIA
+            }
+            else -> QuickStockPresets.filter { it.assetScope == assetScope }
+        }
     }
 
     Box(
@@ -160,41 +207,67 @@ fun MarketsScreen(
             modifier = Modifier
                 .widthIn(max = 760.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 1. Clean Executive Header
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "TRADINGVIEW GLOBAL MULTI-ASSET SCANNER",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AiCyan
+                            text = "GLOBAL MULTI-ASSET TERMINAL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AiCyan,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Markets & Signals",
-                            style = MaterialTheme.typography.headlineMedium
+                            text = "Markets",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-                    IconButton(
-                        onClick = { viewModel.refreshMarketData() },
-                        modifier = Modifier.testTag("refresh_markets_button")
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh Scanner", tint = TextSecondary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { viewModel.openFullScreenChart() },
+                            modifier = Modifier.testTag("open_full_chart_from_markets_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "Open Full-Screen TradingView Terminal",
+                                tint = AiCyan
+                            )
+                        }
+                        IconButton(
+                            onClick = { viewModel.refreshMarketData() },
+                            modifier = Modifier.testTag("refresh_markets_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh Scanner",
+                                tint = TextSecondary
+                            )
+                        }
                     }
                 }
             }
 
+            // 2. Unified Search Input
             item {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { viewModel.onSearchQueryChanged(it) },
-                    placeholder = { Text("Search Stocks, Crypto, Forex, Gold, Futures...") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search") },
+                    placeholder = {
+                        Text(
+                            "Search ticker, crypto, forex, gold, futures...",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = "Search", tint = TextSecondary) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { viewModel.onSearchQueryChanged("") }) {
@@ -204,44 +277,16 @@ fun MarketsScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = TerminalSurface,
+                        unfocusedContainerColor = TerminalSurface,
+                        focusedBorderColor = AiCyan,
+                        unfocusedBorderColor = TerminalBorder
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("market_search_input")
                 )
-            }
-
-            // Quick-pick Multi-Asset Tickers for 1-tap Chart & Search
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Quick Open Real-Time Chart (Crypto, FX, Gold, Futures & Stocks)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextMuted
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        QuickStockPresets.forEach { (sym, exch) ->
-                            val isInd = exch == "NSE"
-                            AssistChip(
-                                onClick = {
-                                    viewModel.onSearchQueryChanged("")
-                                    onOpenStock(sym, exch, null)
-                                },
-                                label = { Text(if (isInd) "$sym (NSE)" else sym) },
-                                colors = AssistChipDefaults.assistChipColors(
-                                    containerColor = TerminalSurfaceElevated,
-                                    labelColor = if (isInd) BullEmerald else AiCyan
-                                ),
-                                border = BorderStroke(1.dp, TerminalBorder),
-                                modifier = Modifier.testTag("quick_chip_$sym")
-                            )
-                        }
-                    }
-                }
             }
 
             if (searchQuery.isNotBlank()) {
@@ -250,27 +295,19 @@ fun MarketsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
+                        CompactPillTab(
+                            label = "All",
                             selected = searchAssetFilter == null,
                             onClick = { viewModel.selectSearchAssetFilter(null) },
-                            label = { Text("All") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AiCyanDim,
-                                selectedLabelColor = AiCyan
-                            ),
                             modifier = Modifier.testTag("search_filter_all")
                         )
                         AssetClass.entries.forEach { ac ->
-                            FilterChip(
+                            CompactPillTab(
+                                label = ac.label,
                                 selected = searchAssetFilter == ac,
                                 onClick = { viewModel.selectSearchAssetFilter(ac) },
-                                label = { Text(ac.label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AiCyanDim,
-                                    selectedLabelColor = AiCyan
-                                ),
                                 modifier = Modifier.testTag("search_filter_${ac.name.lowercase()}")
                             )
                         }
@@ -293,8 +330,9 @@ fun MarketsScreen(
                                 val inWatchlist = hit.symbol.uppercase() in watchlistSet
                                 val isInd = isIndianStock(hit.exchange, hit.symbol)
                                 Card(
-                                    colors = CardDefaults.cardColors(containerColor = TerminalSurfaceElevated),
+                                    colors = CardDefaults.cardColors(containerColor = TerminalSurface),
                                     border = BorderStroke(1.dp, TerminalBorder),
+                                    shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
@@ -306,11 +344,11 @@ fun MarketsScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(12.dp),
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Row(
                                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                 verticalAlignment = Alignment.CenterVertically
@@ -322,7 +360,7 @@ fun MarketsScreen(
                                                 )
                                                 Surface(
                                                     color = AiCyanDim,
-                                                    shape = RoundedCornerShape(4.dp)
+                                                    shape = RoundedCornerShape(5.dp)
                                                 ) {
                                                     Text(
                                                         text = hit.assetClass.shortBadge,
@@ -334,7 +372,7 @@ fun MarketsScreen(
                                                 if (isInd) {
                                                     Surface(
                                                         color = BullEmeraldDim,
-                                                        shape = RoundedCornerShape(4.dp)
+                                                        shape = RoundedCornerShape(5.dp)
                                                     ) {
                                                         Text(
                                                             text = "INR",
@@ -348,7 +386,9 @@ fun MarketsScreen(
                                             Text(
                                                 text = hit.description,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = TextSecondary
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                         IconButton(
@@ -375,162 +415,340 @@ fun MarketsScreen(
                     else -> Unit
                 }
             } else {
+                // 3. Clean 3-Tab Segmented Switcher (Quotes | Intraday Scanner | Watchlist)
                 item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MarketFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = selectedFilter == filter,
-                                onClick = { selectedFilter = filter },
-                                label = { Text(filter.label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = AiCyanDim,
-                                    selectedLabelColor = AiCyan
-                                ),
-                                modifier = Modifier.testTag("filter_${filter.name.lowercase()}")
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    LiveIntradayScannerSection(
-                        scanState = intradayScanUi,
-                        selectedTimeframe = scannerTimeframe,
-                        isLiveEnabled = isLiveScannerEnabled,
-                        lastUpdatedMs = lastScannerUpdatedMs,
-                        onSelectTimeframe = { tf -> viewModel.selectScannerTimeframe(tf) },
-                        onToggleLive = { viewModel.toggleLiveScanner() },
-                        onManualRefresh = { viewModel.refreshIntradayScanner(forceRefresh = true) },
-                        onOpenSetupChart = { setup ->
-                            onOpenStock(setup.symbol, setup.exchange, setup.timeframe)
+                    TerminalSegmentedTabBar(
+                        items = MarketsWorkspaceTab.entries,
+                        selectedItem = workspaceTab,
+                        labelFor = { tab ->
+                            when (tab) {
+                                MarketsWorkspaceTab.WATCHLIST -> "Watchlist (${watchlistSet.size})"
+                                MarketsWorkspaceTab.INTRADAY -> "Intraday (${scannerTimeframe.label})"
+                                MarketsWorkspaceTab.MARKETS -> tab.label
+                            }
                         },
-                        onCreateStopAlert = { setup ->
-                            viewModel.addRiskAlert(
-                                symbol = setup.symbol,
-                                alertType = AlertType.STOP_LOSS,
-                                thresholdValue = setup.stopLossPrice,
-                                notes = "Intraday ${setup.timeframe.label} ${setup.signalLabel} SL"
-                            )
-                            AlertMonitorScheduler.runImmediateCheck(context, forceNotify = false)
-                        }
+                        onSelect = { workspaceTab = it },
+                        tagPrefix = "markets_tab"
                     )
                 }
 
-                when (val qState = quotesUi) {
-                    is UiState.Loading -> item { LoadingCard("Collecting live TradingView US & India NSE telemetry...") }
-                    is UiState.Error -> item {
-                        ErrorCard(qState.message, onRetry = { viewModel.refreshMarketData() })
-                    }
-                    is UiState.Success -> {
-                        val suggestions = buildMarketSuggestions(qState.data)
-                        val suggestionFilterMatch = selectedFilter in setOf(
-                            MarketFilter.ALL, MarketFilter.STOCKS, MarketFilter.CRYPTO,
-                            MarketFilter.FOREX, MarketFilter.COMMODITIES, MarketFilter.FUTURES,
-                            MarketFilter.INDICES, MarketFilter.INDIA, MarketFilter.US
-                        )
-                        if (suggestions.isNotEmpty() && suggestionFilterMatch) {
-                            val scopedSuggestions = suggestions.filter { s ->
-                                when (selectedFilter) {
-                                    MarketFilter.STOCKS -> s.quote.assetClass == AssetClass.STOCKS
-                                    MarketFilter.CRYPTO -> s.quote.assetClass == AssetClass.CRYPTO
-                                    MarketFilter.FOREX -> s.quote.assetClass == AssetClass.FOREX
-                                    MarketFilter.COMMODITIES -> s.quote.assetClass == AssetClass.COMMODITIES
-                                    MarketFilter.FUTURES -> s.quote.assetClass == AssetClass.FUTURES
-                                    MarketFilter.INDICES -> s.quote.assetClass == AssetClass.INDICES
-                                    MarketFilter.INDIA -> isIndianStock(s.quote.exchange, s.quote.symbol)
-                                    MarketFilter.US -> s.quote.assetClass == AssetClass.STOCKS && !isIndianStock(s.quote.exchange, s.quote.symbol)
-                                    else -> true
+                when (workspaceTab) {
+                    MarketsWorkspaceTab.INTRADAY -> {
+                        item {
+                            LiveIntradayScannerSection(
+                                scanState = intradayScanUi,
+                                selectedTimeframe = scannerTimeframe,
+                                isLiveEnabled = isLiveScannerEnabled,
+                                lastUpdatedMs = lastScannerUpdatedMs,
+                                onSelectTimeframe = { tf -> viewModel.selectScannerTimeframe(tf) },
+                                onToggleLive = { viewModel.toggleLiveScanner() },
+                                onManualRefresh = { viewModel.refreshIntradayScanner(forceRefresh = true) },
+                                onOpenSetupChart = { setup ->
+                                    onOpenStock(setup.symbol, setup.exchange, setup.timeframe)
+                                },
+                                onCreateStopAlert = { setup ->
+                                    viewModel.addRiskAlert(
+                                        symbol = setup.symbol,
+                                        alertType = AlertType.STOP_LOSS,
+                                        thresholdValue = setup.stopLossPrice,
+                                        notes = "Intraday ${setup.timeframe.label} ${setup.signalLabel} SL"
+                                    )
+                                    AlertMonitorScheduler.runImmediateCheck(context, forceNotify = false)
                                 }
-                            }
-                            if (scopedSuggestions.isNotEmpty()) {
-                                item {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            )
+                        }
+                    }
+
+                    MarketsWorkspaceTab.WATCHLIST -> {
+                        when (val qState = quotesUi) {
+                            is UiState.Loading -> item { LoadingCard("Syncing watchlist telemetry...") }
+                            is UiState.Error -> item { ErrorCard(qState.message, onRetry = { viewModel.refreshMarketData() }) }
+                            is UiState.Success -> {
+                                val starred = qState.data.filter { it.symbol.uppercase() in watchlistSet }
+                                if (starred.isEmpty()) {
+                                    item {
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = TerminalSurface),
+                                            border = BorderStroke(1.dp, TerminalBorder),
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = AiCyan, modifier = Modifier.size(16.dp))
-                                            Text(
-                                                text = "Top AI & Quant Suggestions",
-                                                style = MaterialTheme.typography.titleMedium
-                                            )
-                                        }
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            items(scopedSuggestions, key = { "sug_${it.quote.exchange}_${it.quote.symbol}" }) { item ->
-                                                MarketSuggestionCard(
-                                                    suggestion = item,
-                                                    onClick = { onOpenStock(item.quote.symbol, item.quote.exchange, null) }
+                                            Column(
+                                                modifier = Modifier.padding(18.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Your Watchlist is Empty",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold
                                                 )
+                                                Text(
+                                                    text = "Tap the star icon on any market quote or launch a flagship symbol below to track it here.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary
+                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    scopedPresets.forEach { preset ->
+                                                        CompactPillTab(
+                                                            label = preset.symbol,
+                                                            selected = false,
+                                                            onClick = { onOpenStock(preset.symbol, preset.exchange, null) },
+                                                            modifier = Modifier.testTag("quick_chip_${preset.symbol}")
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
+                                    }
+                                } else {
+                                    item {
+                                        TerminalSectionHeader(
+                                            title = "Tracked Watchlist (${starred.size})",
+                                            subtitle = "Real-time quotes across your starred tickers"
+                                        )
+                                    }
+                                    items(starred, key = { "wl_${it.exchange}:${it.symbol}" }) { quote ->
+                                        MarketStockCard(
+                                            quote = quote,
+                                            inWatchlist = true,
+                                            onToggleWatchlist = {
+                                                viewModel.toggleWatchlist(
+                                                    quote.symbol,
+                                                    quote.exchange,
+                                                    quote.companyName,
+                                                    quote.sector
+                                                )
+                                            },
+                                            onClick = { onOpenStock(quote.symbol, quote.exchange, null) }
+                                        )
+                                    }
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+
+                    MarketsWorkspaceTab.MARKETS -> {
+                        // Clean Row 1: Asset Class Pills
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AssetScopeFilter.entries.forEach { scope ->
+                                    CompactPillTab(
+                                        label = scope.label,
+                                        selected = assetScope == scope,
+                                        onClick = { assetScope = scope },
+                                        modifier = Modifier.testTag("filter_${scope.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+
+                        // Clean Row 2: Compact Screener Dropdown + Contextual Quick-Launch Tickers
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box {
+                                    val screenerActive = screenerFilter != TechnicalScreenerFilter.ALL
+                                    Surface(
+                                        color = if (screenerActive) RiskAmberDim.copy(alpha = 0.8f) else TerminalSurfaceElevated,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (screenerActive) RiskAmber.copy(alpha = 0.7f) else TerminalBorder
+                                        ),
+                                        shape = RoundedCornerShape(9.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .clickable { showScreenerMenu = true }
+                                            .testTag("screener_dropdown_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.FilterList,
+                                                contentDescription = "Technical Screener",
+                                                tint = if (screenerActive) RiskAmber else TextSecondary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = if (screenerActive) screenerFilter.label else "Screener",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (screenerActive) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (screenerActive) RiskAmber else TextSecondary
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Filled.ExpandMore,
+                                                contentDescription = null,
+                                                tint = if (screenerActive) RiskAmber else TextMuted,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                    DropdownMenu(
+                                        expanded = showScreenerMenu,
+                                        onDismissRequest = { showScreenerMenu = false },
+                                        modifier = Modifier.background(TerminalSurfaceElevated)
+                                    ) {
+                                        TechnicalScreenerFilter.entries.forEach { sf ->
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        text = sf.label,
+                                                        fontWeight = if (screenerFilter == sf) FontWeight.Bold else FontWeight.Normal,
+                                                        color = if (screenerFilter == sf) AiCyan else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                },
+                                                onClick = {
+                                                    screenerFilter = sf
+                                                    showScreenerMenu = false
+                                                },
+                                                modifier = Modifier.testTag("screener_opt_${sf.name.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    scopedPresets.forEach { preset ->
+                                        val isInd = preset.exchange == "NSE"
+                                        CompactPillTab(
+                                            label = if (isInd) "${preset.symbol} · NSE" else preset.symbol,
+                                            selected = false,
+                                            accentColor = if (isInd) BullEmerald else AiCyan,
+                                            onClick = { onOpenStock(preset.symbol, preset.exchange, null) },
+                                            modifier = Modifier.testTag("quick_chip_${preset.symbol}")
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        val filtered = qState.data.filter { q ->
-                            when (selectedFilter) {
-                                MarketFilter.ALL -> true
-                                MarketFilter.STOCKS -> q.assetClass == AssetClass.STOCKS
-                                MarketFilter.CRYPTO -> q.assetClass == AssetClass.CRYPTO
-                                MarketFilter.FOREX -> q.assetClass == AssetClass.FOREX
-                                MarketFilter.COMMODITIES -> q.assetClass == AssetClass.COMMODITIES
-                                MarketFilter.FUTURES -> q.assetClass == AssetClass.FUTURES
-                                MarketFilter.INDICES -> q.assetClass == AssetClass.INDICES
-                                MarketFilter.INDIA -> isIndianStock(q.exchange, q.symbol)
-                                MarketFilter.US -> q.assetClass == AssetClass.STOCKS && !isIndianStock(q.exchange, q.symbol)
-                                MarketFilter.WATCHLIST -> q.symbol.uppercase() in watchlistSet
-                                MarketFilter.BULLISH -> q.tvRecommendAll >= 0.1
-                                MarketFilter.OVERSOLD -> (q.tvRsi ?: 50.0) < 38.0
-                                MarketFilter.MOMENTUM -> q.avgVolume10d > 0 && q.volume > q.avgVolume10d
-                                MarketFilter.BREAKOUT -> q.high52w != null && q.high52w > 0 && q.price >= q.high52w * 0.94
-                                MarketFilter.HIGH_VOL -> q.tvAtr != null && q.price > 0 && (q.tvAtr / q.price) >= 0.025
+                        when (val qState = quotesUi) {
+                            is UiState.Loading -> item { LoadingCard("Collecting live TradingView multi-asset telemetry...") }
+                            is UiState.Error -> item {
+                                ErrorCard(qState.message, onRetry = { viewModel.refreshMarketData() })
                             }
-                        }
-                        if (filtered.isEmpty()) {
-                            item {
-                                Card(
-                                    colors = CardDefaults.cardColors(containerColor = TerminalSurface),
-                                    border = BorderStroke(1.dp, TerminalBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = if (selectedFilter == MarketFilter.WATCHLIST)
-                                            "Your watchlist is empty. Tap the star icon on any stock or search above to select stocks."
-                                        else
-                                            "No stocks match this screener filter right now.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = TextSecondary,
-                                        modifier = Modifier.padding(18.dp)
+                            is UiState.Success -> {
+                                val assetScopedQuotes = qState.data.filter { q ->
+                                    when (assetScope) {
+                                        AssetScopeFilter.ALL -> true
+                                        AssetScopeFilter.STOCKS -> q.assetClass == AssetClass.STOCKS
+                                        AssetScopeFilter.CRYPTO -> q.assetClass == AssetClass.CRYPTO
+                                        AssetScopeFilter.FOREX -> q.assetClass == AssetClass.FOREX
+                                        AssetScopeFilter.COMMODITIES -> q.assetClass == AssetClass.COMMODITIES
+                                        AssetScopeFilter.FUTURES -> q.assetClass == AssetClass.FUTURES
+                                        AssetScopeFilter.INDICES -> q.assetClass == AssetClass.INDICES
+                                        AssetScopeFilter.INDIA -> isIndianStock(q.exchange, q.symbol)
+                                        AssetScopeFilter.US -> q.assetClass == AssetClass.STOCKS && !isIndianStock(q.exchange, q.symbol)
+                                    }
+                                }
+
+                                val suggestions = buildMarketSuggestions(assetScopedQuotes)
+                                if (suggestions.isNotEmpty() && screenerFilter == TechnicalScreenerFilter.ALL) {
+                                    item {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            TerminalSectionHeader(
+                                                title = "Top Quant Setups",
+                                                trailing = {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.AutoAwesome,
+                                                        contentDescription = null,
+                                                        tint = AiCyan,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            )
+                                            LazyRow(
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                items(suggestions, key = { "sug_${it.quote.exchange}_${it.quote.symbol}" }) { item ->
+                                                    MarketSuggestionCard(
+                                                        suggestion = item,
+                                                        onClick = { onOpenStock(item.quote.symbol, item.quote.exchange, null) }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val filtered = assetScopedQuotes.filter { q ->
+                                    when (screenerFilter) {
+                                        TechnicalScreenerFilter.ALL -> true
+                                        TechnicalScreenerFilter.BULLISH -> q.tvRecommendAll >= 0.1
+                                        TechnicalScreenerFilter.OVERSOLD -> (q.tvRsi ?: 50.0) < 38.0
+                                        TechnicalScreenerFilter.MOMENTUM -> q.avgVolume10d > 0 && q.volume > q.avgVolume10d
+                                        TechnicalScreenerFilter.BREAKOUT -> q.high52w != null && q.high52w > 0 && q.price >= q.high52w * 0.94
+                                        TechnicalScreenerFilter.HIGH_VOL -> q.tvAtr != null && q.price > 0 && (q.tvAtr / q.price) >= 0.025
+                                    }
+                                }
+
+                                item {
+                                    TerminalSectionHeader(
+                                        title = "${assetScope.label} Quotes (${filtered.size})",
+                                        subtitle = if (screenerFilter != TechnicalScreenerFilter.ALL) "Filtered by ${screenerFilter.label}" else null
                                     )
                                 }
-                            }
-                        } else {
-                            items(filtered, key = { "${it.exchange}:${it.symbol}" }) { quote ->
-                                MarketStockCard(
-                                    quote = quote,
-                                    inWatchlist = quote.symbol.uppercase() in watchlistSet,
-                                    onToggleWatchlist = {
-                                        viewModel.toggleWatchlist(
-                                            quote.symbol,
-                                            quote.exchange,
-                                            quote.companyName,
-                                            quote.sector
+
+                                if (filtered.isEmpty()) {
+                                    item {
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = TerminalSurface),
+                                            border = BorderStroke(1.dp, TerminalBorder),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "No instruments match the current asset and screener filter.",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = TextSecondary,
+                                                modifier = Modifier.padding(18.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    items(filtered, key = { "${it.exchange}:${it.symbol}" }) { quote ->
+                                        MarketStockCard(
+                                            quote = quote,
+                                            inWatchlist = quote.symbol.uppercase() in watchlistSet,
+                                            onToggleWatchlist = {
+                                                viewModel.toggleWatchlist(
+                                                    quote.symbol,
+                                                    quote.exchange,
+                                                    quote.companyName,
+                                                    quote.sector
+                                                )
+                                            },
+                                            onClick = { onOpenStock(quote.symbol, quote.exchange, null) }
                                         )
-                                    },
-                                    onClick = { onOpenStock(quote.symbol, quote.exchange, null) }
-                                )
+                                    }
+                                }
                             }
+                            else -> Unit
                         }
                     }
-                    else -> Unit
                 }
             }
         }
@@ -548,11 +766,11 @@ private fun MarketStockCard(
     val chgColor = if (isUp) BullEmerald else BearCoral
     val currency = currencyFor(quote.exchange, quote.symbol)
     val tvRatingLabel = when {
-        quote.tvRecommendAll >= 0.5 -> "TV: STRONG BUY"
-        quote.tvRecommendAll >= 0.1 -> "TV: BUY"
-        quote.tvRecommendAll <= -0.5 -> "TV: STRONG SELL"
-        quote.tvRecommendAll <= -0.1 -> "TV: SELL"
-        else -> "TV: NEUTRAL"
+        quote.tvRecommendAll >= 0.5 -> "STRONG BUY"
+        quote.tvRecommendAll >= 0.1 -> "BUY"
+        quote.tvRecommendAll <= -0.5 -> "STRONG SELL"
+        quote.tvRecommendAll <= -0.1 -> "SELL"
+        else -> "NEUTRAL"
     }
     val tvColor = when {
         quote.tvRecommendAll >= 0.1 -> BullEmerald
@@ -563,52 +781,52 @@ private fun MarketStockCard(
     Card(
         colors = CardDefaults.cardColors(containerColor = TerminalSurface),
         border = BorderStroke(1.dp, TerminalBorder),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
             .testTag("market_card_${quote.symbol}")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = quote.symbol,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Surface(
                             color = TerminalSurfaceElevated,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(5.dp)
                         ) {
                             Text(
                                 text = quote.exchange.ifBlank { quote.assetClass.shortBadge },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isIndianStock(quote.exchange, quote.symbol)) BullEmerald else TextMuted,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
                         if (quote.assetClass != AssetClass.STOCKS) {
                             Surface(
-                                color = AiCyanDim,
-                                shape = RoundedCornerShape(6.dp)
+                                color = AiCyanDim.copy(alpha = 0.7f),
+                                shape = RoundedCornerShape(5.dp)
                             ) {
                                 Text(
                                     text = quote.assetClass.shortBadge,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AiCyan,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                                 )
                             }
                         }
@@ -617,28 +835,31 @@ private fun MarketStockCard(
                         text = "${quote.companyName} • ${quote.sector}",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Column(horizontalAlignment = Alignment.End) {
                         Text(
                             text = "$currency${formatAssetNumber(quote.price, quote.exchange, quote.symbol, withThousands = true)}",
-                            style = MonoNumericMedium
+                            style = MonoNumericMedium,
+                            fontWeight = FontWeight.Bold
                         )
                         Surface(
                             color = if (isUp) BullEmeraldDim else BearCoralDim,
-                            shape = RoundedCornerShape(6.dp)
+                            shape = RoundedCornerShape(5.dp)
                         ) {
                             Text(
                                 text = String.format(Locale.US, "%+.2f%%", quote.changePct),
                                 style = MonoNumericSmall,
                                 color = chgColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
                     }
@@ -646,7 +867,7 @@ private fun MarketStockCard(
                         Icon(
                             imageVector = if (inWatchlist) Icons.Filled.Star else Icons.Outlined.StarBorder,
                             contentDescription = if (inWatchlist) "Remove from Watchlist" else "Add to Watchlist",
-                            tint = if (inWatchlist) RiskAmber else TextSecondary
+                            tint = if (inWatchlist) RiskAmber else TextMuted
                         )
                     }
                 }
@@ -659,18 +880,19 @@ private fun MarketStockCard(
             ) {
                 Surface(
                     color = tvColor.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(7.dp),
-                    border = BorderStroke(1.dp, tvColor.copy(alpha = 0.45f))
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, tvColor.copy(alpha = 0.4f))
                 ) {
                     Text(
                         text = tvRatingLabel,
                         style = MaterialTheme.typography.labelSmall,
                         color = tvColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                     )
                 }
                 Text(
-                    text = "RSI: ${quote.tvRsi?.let { String.format(Locale.US, "%.1f", it) } ?: "—"}  •  ADX: ${quote.tvAdx?.let { String.format(Locale.US, "%.1f", it) } ?: "—"}",
+                    text = "RSI ${quote.tvRsi?.let { String.format(Locale.US, "%.1f", it) } ?: "—"}  •  ADX ${quote.tvAdx?.let { String.format(Locale.US, "%.1f", it) } ?: "—"}",
                     style = MonoNumericSmall,
                     color = TextSecondary
                 )
@@ -751,10 +973,10 @@ private fun MarketSuggestionCard(
 
     Card(
         colors = CardDefaults.cardColors(containerColor = TerminalSurfaceElevated),
-        border = BorderStroke(1.dp, dirColor.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, dirColor.copy(alpha = 0.5f)),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
-            .width(215.dp)
+            .width(210.dp)
             .clickable { onClick() }
             .testTag("suggestion_card_${q.symbol}")
     ) {
@@ -790,7 +1012,8 @@ private fun MarketSuggestionCard(
                         Text(
                             text = suggestion.badgeText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = dirColor
+                            color = dirColor,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -804,7 +1027,8 @@ private fun MarketSuggestionCard(
                 text = suggestion.actionHint,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -824,4 +1048,3 @@ private fun MarketSuggestionCard(
         }
     }
 }
-

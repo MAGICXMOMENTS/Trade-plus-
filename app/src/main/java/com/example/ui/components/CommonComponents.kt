@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +38,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +54,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.firebase.getAppCheckDebugToken
 import com.example.data.firebase.readStringResourceSafely
@@ -75,6 +79,8 @@ import com.example.ui.theme.RiskAmberDim
 import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalSurface
 import com.example.ui.theme.TerminalSurfaceElevated
+import com.example.ui.theme.TerminalSurfaceHighest
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextSecondary
 import java.util.Locale
 
@@ -273,6 +279,11 @@ fun ErrorCard(
                         text = debugToken,
                         style = MonoNumericSmall,
                         color = AiCyan
+                    )
+                    Text(
+                        text = "Sideloaded Debug APKs generate a per-device token. Whitelist it under Firebase Console → App Check → Apps → Manage debug tokens, or test in AI Studio preview.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
                     )
                 }
             }
@@ -652,3 +663,122 @@ fun AddRiskAlertDialog(
 }
 
 private fun fmtInput(v: Double): String = formatAssetNumber(v)
+
+@Composable
+fun <T> TerminalSegmentedTabBar(
+    items: List<T>,
+    selectedItem: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = AiCyan,
+    tagPrefix: String = "seg"
+) {
+    Surface(
+        color = TerminalSurface,
+        border = BorderStroke(1.dp, TerminalBorder),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { item ->
+                val isSelected = item == selectedItem
+                Surface(
+                    color = if (isSelected) TerminalSurfaceHighest else Color.Transparent,
+                    border = if (isSelected) BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)) else null,
+                    shape = RoundedCornerShape(9.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { onSelect(item) }
+                        .testTag("${tagPrefix}_${labelFor(item).lowercase().replace(" ", "_")}")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 9.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = labelFor(item),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) accentColor else TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CompactPillTab(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    accentColor: Color = AiCyan,
+    accentContainer: Color = AiCyanDim
+) {
+    Surface(
+        color = if (selected) accentContainer.copy(alpha = 0.85f) else TerminalSurface,
+        border = BorderStroke(1.dp, if (selected) accentColor.copy(alpha = 0.75f) else TerminalBorder),
+        shape = RoundedCornerShape(9.dp),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) accentColor else TextSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun TerminalSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title.uppercase(),
+                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.9.sp),
+                color = TextMuted,
+                fontWeight = FontWeight.Bold
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+        }
+        trailing?.invoke()
+    }
+}

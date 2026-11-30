@@ -237,17 +237,12 @@ class AiForecastRepository {
                         val retryErr = retryOutcomes.firstNotNullOfOrNull { it.exceptionOrNull() } ?: firstErr
                         if (isAppCheckError(retryErr)) {
                             restoreDebugAppCheckProvider()
+                            throw firstErr
                         }
                         throw retryErr
                     }
                 } else {
-                    val fallbackMsg = recovery.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
-                    if (fallbackMsg != null && !fallbackMsg.contains("Launch debug token", ignoreCase = true)) {
-                        throw IllegalStateException(
-                            "${firstErr.localizedMessage ?: "Firebase App Check token is invalid."} (reCAPTCHA fallback: $fallbackMsg)",
-                            firstErr
-                        )
-                    }
+                    Log.w(TAG, "reCAPTCHA fallback skipped/failed: ${recovery.exceptionOrNull()?.message}")
                     throw firstErr
                 }
             } else {
@@ -475,6 +470,8 @@ class AiForecastRepository {
                     } catch (retryErr: Exception) {
                         if (isAppCheckError(retryErr)) {
                             restoreDebugAppCheckProvider()
+                            Log.e(TAG, "Portfolio risk audit failed after reCAPTCHA fallback", retryErr)
+                            throw e
                         }
                         Log.e(TAG, "Portfolio risk audit failed after reCAPTCHA fallback", retryErr)
                         throw retryErr
@@ -482,12 +479,6 @@ class AiForecastRepository {
                 } else {
                     val fallbackMsg = recovery.exceptionOrNull()?.localizedMessage?.takeIf { it.isNotBlank() }
                     Log.e(TAG, "Portfolio risk audit failed (App Check fallback: $fallbackMsg)", e)
-                    if (fallbackMsg != null && !fallbackMsg.contains("Launch debug token", ignoreCase = true)) {
-                        throw IllegalStateException(
-                            "${e.localizedMessage ?: "Firebase App Check token is invalid."} (reCAPTCHA fallback: $fallbackMsg)",
-                            e
-                        )
-                    }
                 }
             }
             Log.e(TAG, "Portfolio risk audit failed", e)

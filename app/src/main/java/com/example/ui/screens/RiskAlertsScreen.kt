@@ -35,8 +35,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,8 +74,11 @@ import com.example.data.model.UiState
 import com.example.notifications.RiskAlertNotifier
 import com.example.ui.auth.signOut
 import com.example.ui.components.AddRiskAlertDialog
+import com.example.ui.components.CompactPillTab
 import com.example.ui.components.ErrorCard
 import com.example.ui.components.LoadingCard
+import com.example.ui.components.TerminalSectionHeader
+import com.example.ui.components.TerminalSegmentedTabBar
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
 import com.example.ui.theme.BearCoral
@@ -100,6 +101,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private enum class RiskWorkspaceTab(val label: String) {
+    ALERTS("Alerts & Monitor"),
+    PROFILE("Risk & Account")
+}
+
 @Composable
 fun RiskAlertsScreen(
     viewModel: TradePulseViewModel
@@ -113,6 +119,7 @@ fun RiskAlertsScreen(
     val riskProfile by viewModel.riskProfileState.collectAsStateWithLifecycle()
 
     var showAddAlert by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(RiskWorkspaceTab.ALERTS) }
     var monitorStatus by remember { mutableStateOf(RiskAlertNotifier.getMonitorStatus(context)) }
     var hasNotificationPermission by remember {
         mutableStateOf(RiskAlertNotifier.hasNotificationPermission(context))
@@ -209,6 +216,24 @@ fun RiskAlertsScreen(
                 }
             }
 
+            item {
+                TerminalSegmentedTabBar(
+                    items = RiskWorkspaceTab.entries,
+                    selectedItem = activeTab,
+                    labelFor = { tab ->
+                        when (tab) {
+                            RiskWorkspaceTab.ALERTS ->
+                                if (triggeredAlerts.isNotEmpty()) "Alerts (${triggeredAlerts.size})" else tab.label
+                            RiskWorkspaceTab.PROFILE -> tab.label
+                        }
+                    },
+                    onSelect = { activeTab = it },
+                    accentColor = RiskAmber,
+                    tagPrefix = "risk_tab"
+                )
+            }
+
+            if (activeTab == RiskWorkspaceTab.ALERTS) {
             // Background Worker & Local Notification Monitor Card
             item {
                 Card(
@@ -344,9 +369,9 @@ fun RiskAlertsScreen(
 
             // Triggered Live Alerts Feed
             item {
-                Text(
-                    text = "Live Triggered Signals (${triggeredAlerts.size})",
-                    style = MaterialTheme.typography.titleMedium
+                TerminalSectionHeader(
+                    title = "Live Triggered Signals (${triggeredAlerts.size})",
+                    subtitle = "Thresholds breached against current market prices"
                 )
             }
             if (triggeredAlerts.isEmpty()) {
@@ -404,9 +429,9 @@ fun RiskAlertsScreen(
 
             // Configured Alert Rules
             item {
-                Text(
-                    text = "Configured Alert Rules",
-                    style = MaterialTheme.typography.titleMedium,
+                TerminalSectionHeader(
+                    title = "Configured Alert Rules",
+                    subtitle = "Managed background price & RSI watch conditions",
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -469,7 +494,9 @@ fun RiskAlertsScreen(
                 }
                 else -> Unit
             }
+            } // end RiskWorkspaceTab.ALERTS
 
+            if (activeTab == RiskWorkspaceTab.PROFILE) {
             // Risk Profile Editor
             item {
                 Card(
@@ -480,23 +507,28 @@ fun RiskAlertsScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Portfolio Risk Profile", style = MaterialTheme.typography.titleMedium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TerminalSectionHeader(
+                            title = "Portfolio Risk Profile",
+                            subtitle = "Synced across position sizers and stop guards"
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             RiskTolerance.entries.forEach { t ->
-                                FilterChip(
+                                CompactPillTab(
+                                    label = t.label,
                                     selected = tolerance == t,
                                     onClick = {
                                         tolerance = t
                                         riskPctText = String.format(Locale.US, "%.2f", t.defaultRiskPct)
                                         maxDdText = String.format(Locale.US, "%.1f", t.maxDrawdownPct)
                                     },
-                                    label = { Text(t.label) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = AiCyanDim,
-                                        selectedLabelColor = AiCyan
-                                    )
+                                    accentColor = AiCyan,
+                                    accentContainer = AiCyanDim,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
@@ -588,6 +620,7 @@ fun RiskAlertsScreen(
                     }
                 }
             }
+            } // end RiskWorkspaceTab.PROFILE
         }
     }
 

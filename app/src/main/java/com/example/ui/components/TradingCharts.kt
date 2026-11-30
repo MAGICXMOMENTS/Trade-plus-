@@ -75,6 +75,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.model.ChartCandleStyle
 import com.example.data.model.ChartDrawingTool
 import com.example.data.model.ChartHorizontalDrawing
@@ -157,6 +158,8 @@ fun PriceCandlestickChart(
     onAddTrendDrawing: ((startBarIndex: Int, startPrice: Double, endBarIndex: Int, endPrice: Double) -> Unit)? = null,
     onPositionEntryPriceTap: ((Double) -> Unit)? = null,
     onDrawingHintChange: ((String?) -> Unit)? = null,
+    compactTerminalMode: Boolean = false,
+    fillAvailableHeight: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (bars.isEmpty()) return
@@ -399,9 +402,12 @@ fun PriceCandlestickChart(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(if (compactTerminalMode) 10.dp else 16.dp))
             .background(TerminalSurface)
-            .padding(12.dp)
+            .padding(
+                horizontal = if (compactTerminalMode) 6.dp else 12.dp,
+                vertical = if (compactTerminalMode) 4.dp else 12.dp
+            )
     ) {
         // Real-Time Status Bar + OHLC Telemetry + Expand Button
         Row(
@@ -470,9 +476,10 @@ fun PriceCandlestickChart(
                 Text(
                     text = "${headerDateFormatter.format(Date(activeBar.timestampSec * 1000L))}  O:${formatCompact(activeBar.open, exchangeHint, symHint)} H:${formatCompact(activeBar.high, exchangeHint, symHint)} L:${formatCompact(activeBar.low, exchangeHint, symHint)} C:${formatCompact(activeBar.close, exchangeHint, symHint)}",
                     style = MonoNumericSmall,
-                    color = if (activeBar.close >= activeBar.open) BullEmerald else BearCoral
+                    color = if (activeBar.close >= activeBar.open) BullEmerald else BearCoral,
+                    maxLines = 1
                 )
-                if (activeMarker != null) {
+                if (!compactTerminalMode && activeMarker != null) {
                     val tagTitle = when {
                         activeMarker.isBuy && activeMarker.isStrong -> "STRONG BUY (${activeMarker.score}%)"
                         activeMarker.isBuy -> "BUY (${activeMarker.score}%)"
@@ -490,11 +497,47 @@ fun PriceCandlestickChart(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (compactTerminalMode) {
+                    IconButton(
+                        onClick = {
+                            zoomBarsFloat = (clampedZoomFloat * 0.68f).coerceAtLeast(minZoomBars.toFloat())
+                        },
+                        modifier = Modifier.size(36.dp).testTag("chart_zoom_in_button")
+                    ) {
+                        Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom In", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            zoomBarsFloat = (clampedZoomFloat * 1.45f).coerceAtMost(maxZoomBars.toFloat())
+                            val newVis = zoomBarsFloat.roundToInt().coerceIn(minZoomBars, maxZoomBars)
+                            scrollFromRightFloat = scrollFromRightFloat.coerceIn(0f, (bars.size - newVis).coerceAtLeast(0).toFloat())
+                        },
+                        modifier = Modifier.size(36.dp).testTag("chart_zoom_out_button")
+                    ) {
+                        Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom Out", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    }
+                    if (visibleCount < bars.size || panFromRight > 0 || resolvedGlobalIndex != null) {
+                        IconButton(
+                            onClick = {
+                                if (panFromRight > 0) {
+                                    scrollFromRightFloat = 0f
+                                } else {
+                                    zoomBarsFloat = bars.size.toFloat()
+                                    scrollFromRightFloat = 0f
+                                }
+                                updateSelection(null)
+                            },
+                            modifier = Modifier.size(36.dp).testTag("chart_fit_live_button")
+                        ) {
+                            Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Fit Live", tint = AiCyan, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
                 if (onManualRefresh != null) {
                     IconButton(
                         onClick = onManualRefresh,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(if (compactTerminalMode) 36.dp else 48.dp)
                             .testTag("manual_refresh_chart_button")
                     ) {
                         Icon(
@@ -505,7 +548,7 @@ fun PriceCandlestickChart(
                         )
                     }
                 }
-                if (onOpenFullChart != null) {
+                if (!compactTerminalMode && onOpenFullChart != null) {
                     IconButton(
                         onClick = onOpenFullChart,
                         modifier = Modifier
@@ -523,66 +566,68 @@ fun PriceCandlestickChart(
             }
         }
 
-        // Interactive Pan / Zoom / Crosshair / Reset Controls
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            ChartControlPill(
-                label = if (crosshairScrubMode) "Crosshair: Scrub" else "Drag: Swipe",
-                icon = Icons.Filled.MyLocation,
-                active = crosshairScrubMode,
-                onClick = { crosshairScrubMode = !crosshairScrubMode },
-                modifier = Modifier.testTag("chart_crosshair_mode_toggle")
-            )
-            ChartControlPill(
-                label = "Zoom +",
-                icon = Icons.Filled.ZoomIn,
-                active = false,
-                onClick = {
-                    zoomBarsFloat = (clampedZoomFloat * 0.68f).coerceAtLeast(minZoomBars.toFloat())
-                },
-                modifier = Modifier.testTag("chart_zoom_in_button")
-            )
-            ChartControlPill(
-                label = "Zoom -",
-                icon = Icons.Filled.ZoomOut,
-                active = false,
-                onClick = {
-                    zoomBarsFloat = (clampedZoomFloat * 1.45f).coerceAtMost(maxZoomBars.toFloat())
-                    val newVis = zoomBarsFloat.roundToInt().coerceIn(minZoomBars, maxZoomBars)
-                    scrollFromRightFloat = scrollFromRightFloat.coerceIn(0f, (bars.size - newVis).coerceAtLeast(0).toFloat())
-                },
-                modifier = Modifier.testTag("chart_zoom_out_button")
-            )
-            if (visibleCount < bars.size || panFromRight > 0 || resolvedGlobalIndex != null) {
+        if (!compactTerminalMode) {
+            // Interactive Pan / Zoom / Crosshair / Reset Controls
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 ChartControlPill(
-                    label = if (panFromRight > 0) "Live →" else "Fit All",
-                    icon = Icons.Filled.CenterFocusStrong,
-                    active = true,
+                    label = if (crosshairScrubMode) "Crosshair: Scrub" else "Drag: Swipe",
+                    icon = Icons.Filled.MyLocation,
+                    active = crosshairScrubMode,
+                    onClick = { crosshairScrubMode = !crosshairScrubMode },
+                    modifier = Modifier.testTag("chart_crosshair_mode_toggle")
+                )
+                ChartControlPill(
+                    label = "Zoom +",
+                    icon = Icons.Filled.ZoomIn,
+                    active = false,
                     onClick = {
-                        if (panFromRight > 0) {
-                            scrollFromRightFloat = 0f
-                        } else {
-                            zoomBarsFloat = bars.size.toFloat()
-                            scrollFromRightFloat = 0f
-                        }
-                        updateSelection(null)
+                        zoomBarsFloat = (clampedZoomFloat * 0.68f).coerceAtLeast(minZoomBars.toFloat())
                     },
-                    modifier = Modifier.testTag("chart_fit_live_button")
+                    modifier = Modifier.testTag("chart_zoom_in_button")
                 )
-            }
-            if (onOpenFullChart != null) {
                 ChartControlPill(
-                    label = "Full Chart",
-                    icon = Icons.Filled.Fullscreen,
-                    active = true,
-                    onClick = onOpenFullChart,
-                    modifier = Modifier.testTag("chart_bar_expand_button")
+                    label = "Zoom -",
+                    icon = Icons.Filled.ZoomOut,
+                    active = false,
+                    onClick = {
+                        zoomBarsFloat = (clampedZoomFloat * 1.45f).coerceAtMost(maxZoomBars.toFloat())
+                        val newVis = zoomBarsFloat.roundToInt().coerceIn(minZoomBars, maxZoomBars)
+                        scrollFromRightFloat = scrollFromRightFloat.coerceIn(0f, (bars.size - newVis).coerceAtLeast(0).toFloat())
+                    },
+                    modifier = Modifier.testTag("chart_zoom_out_button")
                 )
+                if (visibleCount < bars.size || panFromRight > 0 || resolvedGlobalIndex != null) {
+                    ChartControlPill(
+                        label = if (panFromRight > 0) "Live →" else "Fit All",
+                        icon = Icons.Filled.CenterFocusStrong,
+                        active = true,
+                        onClick = {
+                            if (panFromRight > 0) {
+                                scrollFromRightFloat = 0f
+                            } else {
+                                zoomBarsFloat = bars.size.toFloat()
+                                scrollFromRightFloat = 0f
+                            }
+                            updateSelection(null)
+                        },
+                        modifier = Modifier.testTag("chart_fit_live_button")
+                    )
+                }
+                if (onOpenFullChart != null) {
+                    ChartControlPill(
+                        label = "Full Chart",
+                        icon = Icons.Filled.Fullscreen,
+                        active = true,
+                        onClick = onOpenFullChart,
+                        modifier = Modifier.testTag("chart_bar_expand_button")
+                    )
+                }
             }
         }
 
@@ -718,10 +763,17 @@ fun PriceCandlestickChart(
         val latestTool by rememberUpdatedState(activeDrawingTool)
         val latestScrubMode by rememberUpdatedState(effectiveScrubMode)
 
-        Box(
-            modifier = Modifier
+        val canvasBoxModifier = if (fillAvailableHeight) {
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        } else {
+            Modifier
                 .fillMaxWidth()
                 .height(chartHeight)
+        }
+        Box(
+            modifier = canvasBoxModifier
         ) {
             Canvas(
                 modifier = Modifier
@@ -2096,13 +2148,14 @@ fun PriceCandlestickChart(
             }
 
             // Floating Map/TradingView-style Expand Icon right on the chart canvas corner
-            if (onOpenFullChart != null) {
+            if (!compactTerminalMode && onOpenFullChart != null) {
                 IconButton(
                     onClick = onOpenFullChart,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 4.dp, end = 74.dp)
+                        .padding(top = 4.dp, end = 66.dp)
                         .size(48.dp)
+                        .zIndex(8f)
                         .testTag("chart_canvas_expand_button")
                 ) {
                     Surface(
@@ -2124,36 +2177,38 @@ fun PriceCandlestickChart(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (showBuySellMarkers) {
-                ChartLegendDot("BUY+ / B = High-Conviction Buy", BullEmerald)
-                ChartLegendDot("SELL+ / S = High-Conviction Sell", BearCoral)
+        if (!compactTerminalMode) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (showBuySellMarkers) {
+                    ChartLegendDot("BUY+ / B = High-Conviction Buy", BullEmerald)
+                    ChartLegendDot("SELL+ / S = High-Conviction Sell", BearCoral)
+                }
+                if (candleStyle == ChartCandleStyle.HEIKIN_ASHI) ChartLegendDot("Heikin-Ashi", BullEmerald)
+                if (isLogScale) ChartLegendDot("LOG Scale", AiCyan)
+                if (showEma9AndSma200) {
+                    ChartLegendDot("EMA9", Ema9SkyBlue)
+                    ChartLegendDot("SMA200", Sma200Pearl)
+                }
+                ChartLegendDot("EMA21", AiCyan)
+                ChartLegendDot("EMA50", RiskAmber)
+                if (showVwap) ChartLegendDot("VWAP", VwapViolet)
+                if (showTrendlines) ChartLegendDot("Auto Trendlines", AiCyan)
+                if (showAutoPatterns) ChartLegendDot("Auto Patterns", BullEmerald)
+                if (showFibonacci) ChartLegendDot("Auto Fib & Golden Pocket", RiskAmber)
+                if (showSupertrend) ChartLegendDot("Supertrend", if (technicals.supertrendBullish) BullEmerald else BearCoral)
+                if (showIchimoku) {
+                    ChartLegendDot("Kumo Cloud", BullEmerald)
+                    ChartLegendDot("Tenkan / Kijun", IchimokuKijunPink)
+                }
+                if (showVolumeProfile) ChartLegendDot("VPVR & POC", RiskAmber)
+                if (showSmartMoney) ChartLegendDot("SMC FVG/OB", AiCyan)
             }
-            if (candleStyle == ChartCandleStyle.HEIKIN_ASHI) ChartLegendDot("Heikin-Ashi", BullEmerald)
-            if (isLogScale) ChartLegendDot("LOG Scale", AiCyan)
-            if (showEma9AndSma200) {
-                ChartLegendDot("EMA9", Ema9SkyBlue)
-                ChartLegendDot("SMA200", Sma200Pearl)
-            }
-            ChartLegendDot("EMA21", AiCyan)
-            ChartLegendDot("EMA50", RiskAmber)
-            if (showVwap) ChartLegendDot("VWAP", VwapViolet)
-            if (showTrendlines) ChartLegendDot("Auto Trendlines", AiCyan)
-            if (showAutoPatterns) ChartLegendDot("Auto Patterns", BullEmerald)
-            if (showFibonacci) ChartLegendDot("Auto Fib & Golden Pocket", RiskAmber)
-            if (showSupertrend) ChartLegendDot("Supertrend", if (technicals.supertrendBullish) BullEmerald else BearCoral)
-            if (showIchimoku) {
-                ChartLegendDot("Kumo Cloud", BullEmerald)
-                ChartLegendDot("Tenkan / Kijun", IchimokuKijunPink)
-            }
-            if (showVolumeProfile) ChartLegendDot("VPVR & POC", RiskAmber)
-            if (showSmartMoney) ChartLegendDot("SMC FVG/OB", AiCyan)
         }
     }
 }
@@ -2203,6 +2258,7 @@ fun OscillatorSubChart(
     visibleStartIndex: Int = 0,
     visibleCount: Int? = null,
     selectedIndex: Int? = null,
+    paneHeight: Dp = 106.dp,
     modifier: Modifier = Modifier
 ) {
     val totalCount = technicals.rsiSeries.size
@@ -2230,10 +2286,10 @@ fun OscillatorSubChart(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(106.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(paneHeight)
+            .clip(RoundedCornerShape(12.dp))
             .background(TerminalSurface)
-            .padding(10.dp)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width

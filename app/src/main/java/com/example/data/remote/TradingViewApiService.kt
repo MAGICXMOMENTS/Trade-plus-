@@ -96,62 +96,90 @@ class TradingViewApiService(private val client: OkHttpClient) {
         if (unresolvedBare.isNotEmpty()) {
             val bareNames = unresolvedBare.map { it.second }.distinct()
             val normExchanges = cleanEntries.associate { (_, bare, prefEx) -> bare to prefEx }
-
-            for (region in listOf("america", "india", "crypto", "forex", "futures", "cfd", "global")) {
-                val remaining = bareNames.filter { sym ->
-                    val prefEx = normExchanges[sym].orEmpty()
-                    val alreadyHasPreferred = if (prefEx.isNotBlank()) {
-                        collected.containsKey("$prefEx:$sym")
-                    } else {
-                        collected.containsKey(sym)
-                    }
-                    if (alreadyHasPreferred) return@filter false
-                    val wantsIndia = prefEx == "NSE" || prefEx == "BSE" || prefEx == "MCX"
-                    !(region == "america" && wantsIndia)
+            val anyWantsIndia = bareNames.any { sym ->
+                val p = normExchanges[sym].orEmpty()
+                p == "NSE" || p == "BSE" || p == "MCX"
+            }
+            val anyNonIndia = bareNames.any { sym ->
+                val p = normExchanges[sym].orEmpty()
+                p != "NSE" && p != "BSE" && p != "MCX"
+            }
+            val candidateRegions = buildList {
+                if (anyNonIndia) add("america")
+                if (anyWantsIndia || anyNonIndia) add("india")
+                add("global")
+                if (unresolvedBare.any { it.third in setOf("BINANCE", "COINBASE", "BYBIT", "OKX") || detectAssetClass(it.second, it.third) == AssetClass.CRYPTO }) {
+                    add("crypto")
                 }
-                if (remaining.isEmpty()) continue
-
-                val payload = JSONObject().apply {
-                    put("filter", JSONArray().apply {
-                        put(JSONObject().apply {
-                            put("left", "name")
-                            put("operation", "in_range")
-                            put("right", JSONArray(remaining))
-                        })
-                    })
-                    put("options", JSONObject().apply { put("lang", "en") })
-                    put("columns", JSONArray(requestedColumns))
-                    if (region in setOf("america", "india")) {
-                        put("sort", JSONObject().apply {
-                            put("sortBy", "market_cap_basic")
-                            put("sortOrder", "desc")
-                        })
-                    }
-                    put("range", JSONArray(listOf(0, remaining.size * 5)))
+                if (unresolvedBare.any { it.third in setOf("FX", "FX_IDC", "OANDA") || detectAssetClass(it.second, it.third) == AssetClass.FOREX }) {
+                    add("forex")
                 }
+                if (unresolvedBare.any { detectAssetClass(it.second, it.third) == AssetClass.FUTURES }) {
+                    add("futures")
+                }
+                if (unresolvedBare.any { detectAssetClass(it.second, it.third) == AssetClass.COMMODITIES }) {
+                    add("cfd")
+                }
+            }.distinct()
 
-                try {
-                    val parsed = postScanner(region, payload)
-                    for (quote in parsed) {
-                        val symUpper = quote.symbol.uppercase()
-                        val exUpper = quote.exchange.uppercase()
-                        collected["$exUpper:$symUpper"] = quote
-                        val existing = collected[symUpper]
-                        val prefEx = normExchanges[symUpper].orEmpty()
-                        val matchesPref = prefEx.isNotBlank() && exUpper == prefEx
-                        val existingMatchesPref = prefEx.isNotBlank() && existing?.exchange?.equals(prefEx, true) == true
-                        val preferIndia = region == "india" && exUpper == "NSE"
-                        val preferBinance = region == "crypto" && exUpper == "BINANCE"
-                        if (existing == null ||
-                            (matchesPref && !existingMatchesPref) ||
-                            (!existingMatchesPref && (preferIndia || preferBinance)) ||
-                            (!existingMatchesPref && !matchesPref && quote.marketCap > existing.marketCap)
-                        ) {
-                            collected[symUpper] = quote
+            val regionResults = coroutineScope {
+                candidateRegions.map { region ->
+                    async {
+                        val regionSyms = bareNames.filter { sym ->
+                            val prefEx = normExchanges[sym].orEmpty()
+                            val wantsIndia = prefEx == "NSE" || prefEx == "BSE" || prefEx == "MCX"
+                            !(region == "america" && wantsIndia)
                         }
+                        if (regionSyms.isEmpty()) return@async region to emptyList<TradingViewQuote>()
+
+                        val payload = JSONObject().apply {
+                            put("filter", JSONArray().apply {
+                                put(JSONObject().apply {
+                                    put("left", "name")
+                                    put("operation", "in_range")
+                                    put("right", JSONArray(regionSyms))
+                                })
+                            })
+                            put("options", JSONObject().apply { put("lang", "en") })
+                            put("columns", JSONArray(requestedColumns))
+                            if (region in setOf("america", "india")) {
+                                put("sort", JSONObject().apply {
+                                    put("sortBy", "market_cap_basic")
+                                    put("sortOrder", "desc")
+                                })
+                            }
+                            put("range", JSONArray(listOf(0, regionSyms.size * 5)))
+                        }
+
+                        val parsed = try {
+                            postScanner(region, payload)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "TradingView $region scan error: ${e.message}")
+                            emptyList()
+                        }
+                        region to parsed
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "TradingView $region scan error: ${e.message}")
+                }.map { it.await() }
+            }
+
+            for ((region, parsed) in regionResults) {
+                for (quote in parsed) {
+                    val symUpper = quote.symbol.uppercase()
+                    val exUpper = quote.exchange.uppercase()
+                    collected["$exUpper:$symUpper"] = quote
+                    val existing = collected[symUpper]
+                    val prefEx = normExchanges[symUpper].orEmpty()
+                    val matchesPref = prefEx.isNotBlank() && exUpper == prefEx
+                    val existingMatchesPref = prefEx.isNotBlank() && existing?.exchange?.equals(prefEx, true) == true
+                    val preferIndia = region == "india" && exUpper == "NSE"
+                    val preferBinance = region == "crypto" && exUpper == "BINANCE"
+                    if (existing == null ||
+                        (matchesPref && !existingMatchesPref) ||
+                        (!existingMatchesPref && (preferIndia || preferBinance)) ||
+                        (!existingMatchesPref && !matchesPref && quote.marketCap > existing.marketCap)
+                    ) {
+                        collected[symUpper] = quote
+                    }
                 }
             }
         }

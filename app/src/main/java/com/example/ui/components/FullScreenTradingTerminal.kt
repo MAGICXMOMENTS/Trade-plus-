@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -15,19 +16,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AddAlert
 import androidx.compose.material.icons.filled.BarChart
@@ -41,12 +45,11 @@ import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Straighten
 import androidx.compose.material.icons.filled.Timeline
-import androidx.compose.material.icons.filled.TrendingDown
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,8 +70,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.data.model.AiForecastResult
 import com.example.data.model.AlertType
 import com.example.data.model.ChartCandleStyle
@@ -169,8 +173,11 @@ fun FullScreenTradingViewTerminal(
     onOpenAlertDialog: (prefillPrice: Double?) -> Unit,
     onQuickCreateAlert: (symbol: String, alertType: AlertType, threshold: Double, notes: String) -> Unit,
     onAddTrackedPosition: (symbol: String, exchange: String, companyName: String, shares: Double, entry: Double, stopLoss: Double, target: Double, riskPct: Double) -> Unit,
+    isChartLoading: Boolean = false,
     onDismiss: () -> Unit
 ) {
+    BackHandler { onDismiss() }
+
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     var isLandscapeMode by remember { mutableStateOf(false) }
@@ -182,10 +189,25 @@ fun FullScreenTradingViewTerminal(
             } else {
                 ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
+            val window = activity.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                if (isLandscapeMode) {
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
         }
         onDispose {
             if (activity != null) {
                 activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val window = activity.window
+                if (window != null) {
+                    WindowCompat.getInsetsController(window, window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
             }
         }
     }
@@ -202,6 +224,7 @@ fun FullScreenTradingViewTerminal(
     var showVolumeBars by remember { mutableStateOf(true) }
     var showEma9AndSma200 by remember { mutableStateOf(true) }
     var showOscillatorPane by remember { mutableStateOf(true) }
+    var showDrawingToolsBar by remember { mutableStateOf(false) }
     var showIndicatorsDrawer by remember { mutableStateOf(false) }
     var showSymbolSwitcher by remember { mutableStateOf(false) }
     var activeDrawingTool by remember { mutableStateOf(ChartDrawingTool.CURSOR_PAN) }
@@ -279,24 +302,19 @@ fun FullScreenTradingViewTerminal(
         combined.entries.map { it.key to it.value }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    Surface(
+        color = ObsidianBg,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("full_screen_trading_terminal")
     ) {
-        Surface(
-            color = ObsidianBg,
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .testTag("full_screen_trading_terminal")
+                .then(if (isLandscapeMode) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
                 // 1. TradingView Top Bar (Symbol Switcher, Quote, Direction Pill, Scale/Style, Rotate, Alert, Close)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -387,6 +405,16 @@ fun FullScreenTradingViewTerminal(
                     }
                 }
 
+                if (isChartLoading) {
+                    LinearProgressIndicator(
+                        color = AiCyan,
+                        trackColor = TerminalSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                    )
+                }
+
                 // Expandable Quick Watchlist / Ticker Switcher inside Full-Screen Terminal
                 AnimatedVisibility(visible = showSymbolSwitcher) {
                     Row(
@@ -443,7 +471,7 @@ fun FullScreenTradingViewTerminal(
                     }
                 }
 
-                // 3. TradingView Drawing & Chart Pro Tool Rail
+                // 3. Clean Pro Chart Controls (Drawings Drawer, Indicators, Style, Log, Volume, Oscillator)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -451,84 +479,23 @@ fun FullScreenTradingViewTerminal(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val hasActiveDrawing = activeDrawingTool != ChartDrawingTool.CURSOR_PAN ||
+                        horizontalDrawings.isNotEmpty() || trendDrawings.isNotEmpty() || showPositionBoxOnChart
                     ToolActionChip(
-                        label = "Pan",
-                        icon = Icons.Filled.OpenWith,
-                        selected = activeDrawingTool == ChartDrawingTool.CURSOR_PAN,
-                        onClick = { activeDrawingTool = ChartDrawingTool.CURSOR_PAN },
-                        modifier = Modifier.testTag("tool_pan")
-                    )
-                    ToolActionChip(
-                        label = "Crosshair",
-                        icon = Icons.Filled.MyLocation,
-                        selected = activeDrawingTool == ChartDrawingTool.CROSSHAIR,
-                        onClick = { activeDrawingTool = ChartDrawingTool.CROSSHAIR },
-                        modifier = Modifier.testTag("tool_crosshair")
-                    )
-                    ToolActionChip(
-                        label = "Measure",
-                        icon = Icons.Filled.Straighten,
-                        selected = activeDrawingTool == ChartDrawingTool.RULER_MEASURE,
-                        onClick = {
-                            activeDrawingTool = if (activeDrawingTool == ChartDrawingTool.RULER_MEASURE) {
-                                ChartDrawingTool.CURSOR_PAN
-                            } else ChartDrawingTool.RULER_MEASURE
-                        },
-                        modifier = Modifier.testTag("tool_measure")
-                    )
-                    ToolActionChip(
-                        label = "H-Line",
-                        icon = Icons.Filled.HorizontalRule,
-                        selected = activeDrawingTool == ChartDrawingTool.HORIZONTAL_LINE,
-                        onClick = {
-                            activeDrawingTool = if (activeDrawingTool == ChartDrawingTool.HORIZONTAL_LINE) {
-                                ChartDrawingTool.CURSOR_PAN
-                            } else ChartDrawingTool.HORIZONTAL_LINE
-                        },
-                        modifier = Modifier.testTag("tool_hline")
-                    )
-                    ToolActionChip(
-                        label = "Trendline",
+                        label = if (activeDrawingTool != ChartDrawingTool.CURSOR_PAN) activeDrawingTool.label else "Draw Tools",
                         icon = Icons.Filled.Timeline,
-                        selected = activeDrawingTool == ChartDrawingTool.TRENDLINE,
-                        onClick = {
-                            activeDrawingTool = if (activeDrawingTool == ChartDrawingTool.TRENDLINE) {
-                                ChartDrawingTool.CURSOR_PAN
-                            } else ChartDrawingTool.TRENDLINE
-                        },
-                        modifier = Modifier.testTag("tool_trendline")
+                        selected = showDrawingToolsBar || hasActiveDrawing,
+                        accentColor = AiCyan,
+                        onClick = { showDrawingToolsBar = !showDrawingToolsBar },
+                        modifier = Modifier.testTag("fullscreen_draw_tools_toggle")
                     )
                     ToolActionChip(
-                        label = "Long R:R",
-                        icon = Icons.Filled.TrendingUp,
-                        selected = activeDrawingTool == ChartDrawingTool.LONG_POSITION || (showPositionBoxOnChart && plannerIsLong),
-                        accentColor = BullEmerald,
-                        onClick = {
-                            plannerIsLong = true
-                            val defaultRisk = abs(tech.currentPrice - tech.stopLossLevel).coerceAtLeast(tech.atr14 * 1.4)
-                            entryText = formatAssetNumber(tech.currentPrice, q.exchange, q.symbol)
-                            stopLossText = formatAssetNumber((tech.currentPrice - defaultRisk).coerceAtLeast(1e-7), q.exchange, q.symbol)
-                            targetText = formatAssetNumber(tech.currentPrice + defaultRisk * 2.0, q.exchange, q.symbol)
-                            showPositionBoxOnChart = true
-                            activeDrawingTool = ChartDrawingTool.LONG_POSITION
-                        },
-                        modifier = Modifier.testTag("tool_long_rr")
-                    )
-                    ToolActionChip(
-                        label = "Short R:R",
-                        icon = Icons.Filled.TrendingDown,
-                        selected = activeDrawingTool == ChartDrawingTool.SHORT_POSITION || (showPositionBoxOnChart && !plannerIsLong),
-                        accentColor = BearCoral,
-                        onClick = {
-                            plannerIsLong = false
-                            val defaultRisk = tech.atr14.coerceAtLeast(tech.currentPrice * 0.015)
-                            entryText = formatAssetNumber(tech.currentPrice, q.exchange, q.symbol)
-                            stopLossText = formatAssetNumber(tech.currentPrice + defaultRisk * 1.5, q.exchange, q.symbol)
-                            targetText = formatAssetNumber((tech.currentPrice - defaultRisk * 3.0).coerceAtLeast(1e-7), q.exchange, q.symbol)
-                            showPositionBoxOnChart = true
-                            activeDrawingTool = ChartDrawingTool.SHORT_POSITION
-                        },
-                        modifier = Modifier.testTag("tool_short_rr")
+                        label = "fx Indicators",
+                        icon = Icons.Filled.Layers,
+                        selected = showIndicatorsDrawer,
+                        accentColor = RiskAmber,
+                        onClick = { showIndicatorsDrawer = !showIndicatorsDrawer },
+                        modifier = Modifier.testTag("fullscreen_indicators_toggle")
                     )
                     ToolActionChip(
                         label = candleStyle.shortLabel,
@@ -557,38 +524,132 @@ fun FullScreenTradingViewTerminal(
                         onClick = { showVolumeBars = !showVolumeBars }
                     )
                     ToolActionChip(
-                        label = "Indicators",
-                        icon = Icons.Filled.Layers,
-                        selected = showIndicatorsDrawer,
-                        accentColor = RiskAmber,
-                        onClick = { showIndicatorsDrawer = !showIndicatorsDrawer },
-                        modifier = Modifier.testTag("fullscreen_indicators_toggle")
+                        label = "OSC",
+                        icon = Icons.AutoMirrored.Filled.ShowChart,
+                        selected = showOscillatorPane,
+                        accentColor = VwapViolet,
+                        onClick = { showOscillatorPane = !showOscillatorPane },
+                        modifier = Modifier.testTag("fullscreen_osc_toggle")
                     )
-                    if (horizontalDrawings.isNotEmpty() || trendDrawings.isNotEmpty() || showPositionBoxOnChart) {
+                }
+
+                // Expandable Drawing & R:R Tool Rail
+                AnimatedVisibility(visible = showDrawingToolsBar) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(TerminalSurface)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         ToolActionChip(
-                            label = "Undo",
-                            icon = Icons.AutoMirrored.Filled.Undo,
-                            selected = false,
-                            onClick = {
-                                when {
-                                    trendDrawings.isNotEmpty() -> trendDrawings.removeAt(trendDrawings.lastIndex)
-                                    horizontalDrawings.isNotEmpty() -> horizontalDrawings.removeAt(horizontalDrawings.lastIndex)
-                                    showPositionBoxOnChart -> showPositionBoxOnChart = false
-                                }
-                            }
+                            label = "Pan",
+                            icon = Icons.Filled.OpenWith,
+                            selected = activeDrawingTool == ChartDrawingTool.CURSOR_PAN,
+                            onClick = { activeDrawingTool = ChartDrawingTool.CURSOR_PAN },
+                            modifier = Modifier.testTag("tool_pan")
                         )
                         ToolActionChip(
-                            label = "Clear",
-                            icon = Icons.Filled.DeleteSweep,
-                            selected = false,
+                            label = "Crosshair",
+                            icon = Icons.Filled.MyLocation,
+                            selected = activeDrawingTool == ChartDrawingTool.CROSSHAIR,
+                            onClick = { activeDrawingTool = ChartDrawingTool.CROSSHAIR },
+                            modifier = Modifier.testTag("tool_crosshair")
+                        )
+                        ToolActionChip(
+                            label = "Measure",
+                            icon = Icons.Filled.Straighten,
+                            selected = activeDrawingTool == ChartDrawingTool.RULER_MEASURE,
+                            onClick = {
+                                activeDrawingTool = if (activeDrawingTool == ChartDrawingTool.RULER_MEASURE) {
+                                    ChartDrawingTool.CURSOR_PAN
+                                } else ChartDrawingTool.RULER_MEASURE
+                            },
+                            modifier = Modifier.testTag("tool_measure")
+                        )
+                        ToolActionChip(
+                            label = "H-Line",
+                            icon = Icons.Filled.HorizontalRule,
+                            selected = activeDrawingTool == ChartDrawingTool.HORIZONTAL_LINE,
+                            onClick = {
+                                activeDrawingTool = if (activeDrawingTool == ChartDrawingTool.HORIZONTAL_LINE) {
+                                    ChartDrawingTool.CURSOR_PAN
+                                } else ChartDrawingTool.HORIZONTAL_LINE
+                            },
+                            modifier = Modifier.testTag("tool_hline")
+                        )
+                        ToolActionChip(
+                            label = "Trendline",
+                            icon = Icons.Filled.Timeline,
+                            selected = activeDrawingTool == ChartDrawingTool.TRENDLINE,
+                            onClick = {
+                                activeDrawingTool = if (activeDrawingTool == ChartDrawingTool.TRENDLINE) {
+                                    ChartDrawingTool.CURSOR_PAN
+                                } else ChartDrawingTool.TRENDLINE
+                            },
+                            modifier = Modifier.testTag("tool_trendline")
+                        )
+                        ToolActionChip(
+                            label = "Long R:R",
+                            icon = Icons.AutoMirrored.Filled.TrendingUp,
+                            selected = activeDrawingTool == ChartDrawingTool.LONG_POSITION || (showPositionBoxOnChart && plannerIsLong),
+                            accentColor = BullEmerald,
+                            onClick = {
+                                plannerIsLong = true
+                                val defaultRisk = abs(tech.currentPrice - tech.stopLossLevel).coerceAtLeast(tech.atr14 * 1.4)
+                                entryText = formatAssetNumber(tech.currentPrice, q.exchange, q.symbol)
+                                stopLossText = formatAssetNumber((tech.currentPrice - defaultRisk).coerceAtLeast(1e-7), q.exchange, q.symbol)
+                                targetText = formatAssetNumber(tech.currentPrice + defaultRisk * 2.0, q.exchange, q.symbol)
+                                showPositionBoxOnChart = true
+                                activeDrawingTool = ChartDrawingTool.LONG_POSITION
+                            },
+                            modifier = Modifier.testTag("tool_long_rr")
+                        )
+                        ToolActionChip(
+                            label = "Short R:R",
+                            icon = Icons.AutoMirrored.Filled.TrendingDown,
+                            selected = activeDrawingTool == ChartDrawingTool.SHORT_POSITION || (showPositionBoxOnChart && !plannerIsLong),
                             accentColor = BearCoral,
                             onClick = {
-                                horizontalDrawings.clear()
-                                trendDrawings.clear()
-                                showPositionBoxOnChart = false
-                                activeDrawingTool = ChartDrawingTool.CURSOR_PAN
-                            }
+                                plannerIsLong = false
+                                val defaultRisk = tech.atr14.coerceAtLeast(tech.currentPrice * 0.015)
+                                entryText = formatAssetNumber(tech.currentPrice, q.exchange, q.symbol)
+                                stopLossText = formatAssetNumber(tech.currentPrice + defaultRisk * 1.5, q.exchange, q.symbol)
+                                targetText = formatAssetNumber((tech.currentPrice - defaultRisk * 3.0).coerceAtLeast(1e-7), q.exchange, q.symbol)
+                                showPositionBoxOnChart = true
+                                activeDrawingTool = ChartDrawingTool.SHORT_POSITION
+                            },
+                            modifier = Modifier.testTag("tool_short_rr")
                         )
+                        if (horizontalDrawings.isNotEmpty() || trendDrawings.isNotEmpty() || showPositionBoxOnChart) {
+                            ToolActionChip(
+                                label = "Undo",
+                                icon = Icons.AutoMirrored.Filled.Undo,
+                                selected = false,
+                                onClick = {
+                                    when {
+                                        trendDrawings.isNotEmpty() -> trendDrawings.removeAt(trendDrawings.lastIndex)
+                                        horizontalDrawings.isNotEmpty() -> horizontalDrawings.removeAt(horizontalDrawings.lastIndex)
+                                        showPositionBoxOnChart -> showPositionBoxOnChart = false
+                                    }
+                                }
+                            )
+                            ToolActionChip(
+                                label = "Clear",
+                                icon = Icons.Filled.DeleteSweep,
+                                selected = false,
+                                accentColor = BearCoral,
+                                onClick = {
+                                    horizontalDrawings.clear()
+                                    trendDrawings.clear()
+                                    showPositionBoxOnChart = false
+                                    activeDrawingTool = ChartDrawingTool.CURSOR_PAN
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -710,31 +771,24 @@ fun FullScreenTradingViewTerminal(
                     }
                 }
 
-                // 4. Adaptive Chart + Pro Dock Workspace
+                // 4. Adaptive Chart + Pro Dock Workspace (unbounded edge-to-edge chart canvas in MAX_CHART mode)
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
                     val isWideSideBySide = maxWidth >= 680.dp
-                    val availH = maxHeight
 
                     if (isWideSideBySide) {
-                        val chartPaneH = if (showOscillatorPane) {
-                            (availH - 180.dp).coerceIn(190.dp, 460.dp)
-                        } else {
-                            (availH - 84.dp).coerceIn(220.dp, 560.dp)
-                        }
                         Row(
                             modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column(
                                 modifier = Modifier
                                     .weight(if (activeDockTab == ProDockTab.MAX_CHART) 1f else 0.63f)
-                                    .fillMaxHeight()
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .fillMaxHeight(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 PriceCandlestickChart(
                                     bars = bundle.bars,
@@ -761,7 +815,6 @@ fun FullScreenTradingViewTerminal(
                                     selectedIndex = selectedChartBarIdx,
                                     onSelectedIndexChange = onSelectedChartBarIdxChange,
                                     onViewportChanged = onViewportChanged,
-                                    chartHeight = chartPaneH,
                                     candleStyle = candleStyle,
                                     isLogScale = isLogScale,
                                     showVolumeBars = showVolumeBars,
@@ -805,7 +858,12 @@ fun FullScreenTradingViewTerminal(
                                         }
                                         showPositionBoxOnChart = true
                                     },
-                                    onDrawingHintChange = { drawingHint = it }
+                                    onDrawingHintChange = { drawingHint = it },
+                                    compactTerminalMode = true,
+                                    fillAvailableHeight = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
                                 )
 
                                 if (showOscillatorPane) {
@@ -815,7 +873,8 @@ fun FullScreenTradingViewTerminal(
                                         hasForecastGap = true,
                                         visibleStartIndex = chartVisibleStart,
                                         visibleCount = chartVisibleCount,
-                                        selectedIndex = selectedChartBarIdx
+                                        selectedIndex = selectedChartBarIdx,
+                                        paneHeight = 76.dp
                                     )
                                 }
                             }
@@ -858,17 +917,10 @@ fun FullScreenTradingViewTerminal(
                                 }
                             }
                         }
-                    } else {
-                        val portraitChartH = when {
-                            activeDockTab != ProDockTab.MAX_CHART -> 235.dp
-                            showOscillatorPane -> (availH - 220.dp).coerceIn(260.dp, 460.dp)
-                            else -> (availH - 110.dp).coerceIn(310.dp, 560.dp)
-                        }
+                    } else if (activeDockTab == ProDockTab.MAX_CHART) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             PriceCandlestickChart(
                                 bars = bundle.bars,
@@ -895,7 +947,6 @@ fun FullScreenTradingViewTerminal(
                                 selectedIndex = selectedChartBarIdx,
                                 onSelectedIndexChange = onSelectedChartBarIdxChange,
                                 onViewportChanged = onViewportChanged,
-                                chartHeight = portraitChartH,
                                 candleStyle = candleStyle,
                                 isLogScale = isLogScale,
                                 showVolumeBars = showVolumeBars,
@@ -939,7 +990,12 @@ fun FullScreenTradingViewTerminal(
                                     }
                                     showPositionBoxOnChart = true
                                 },
-                                onDrawingHintChange = { drawingHint = it }
+                                onDrawingHintChange = { drawingHint = it },
+                                compactTerminalMode = true,
+                                fillAvailableHeight = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
                             )
 
                             if (showOscillatorPane) {
@@ -949,74 +1005,162 @@ fun FullScreenTradingViewTerminal(
                                     hasForecastGap = true,
                                     visibleStartIndex = chartVisibleStart,
                                     visibleCount = chartVisibleCount,
-                                    selectedIndex = selectedChartBarIdx
+                                    selectedIndex = selectedChartBarIdx,
+                                    paneHeight = 82.dp
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            PriceCandlestickChart(
+                                bars = bundle.bars,
+                                technicals = tech,
+                                currencySymbol = currency,
+                                exchangeHint = q.exchange,
+                                timeframe = bundle.timeframe,
+                                predictedUp = predictedUp,
+                                showBollinger = showBollinger,
+                                showVwap = showVwap,
+                                showSupertrend = showSupertrend,
+                                showFibonacci = showFibonacci,
+                                showTrendlines = showTrendlines,
+                                showAutoPatterns = showAutoPatterns,
+                                showIchimoku = showIchimoku,
+                                showVolumeProfile = showVolumeProfile,
+                                showSmartMoney = showSmartMoney,
+                                showBuySellMarkers = showBuySellMarkers,
+                                showTradeLevels = true,
+                                isLiveStreaming = isLiveStreaming,
+                                lastUpdatedMs = lastUpdatedMs,
+                                onToggleLiveStreaming = onToggleLiveStreaming,
+                                onManualRefresh = onManualRefresh,
+                                selectedIndex = selectedChartBarIdx,
+                                onSelectedIndexChange = onSelectedChartBarIdxChange,
+                                onViewportChanged = onViewportChanged,
+                                chartHeight = 250.dp,
+                                candleStyle = candleStyle,
+                                isLogScale = isLogScale,
+                                showVolumeBars = showVolumeBars,
+                                showEma9AndSma200 = showEma9AndSma200,
+                                activeDrawingTool = activeDrawingTool,
+                                horizontalDrawings = horizontalDrawings,
+                                trendDrawings = trendDrawings,
+                                positionOverlay = livePositionOverlay,
+                                onAddHorizontalDrawing = { tappedPrice ->
+                                    horizontalDrawings.add(
+                                        ChartHorizontalDrawing(
+                                            id = nextDrawingId++,
+                                            price = tappedPrice,
+                                            label = "LVL"
+                                        )
+                                    )
+                                },
+                                onAddTrendDrawing = { sBar, sPrice, eBar, ePrice ->
+                                    trendDrawings.add(
+                                        ChartTrendDrawing(
+                                            id = nextDrawingId++,
+                                            startBarIndex = sBar,
+                                            startPrice = sPrice,
+                                            endBarIndex = eBar,
+                                            endPrice = ePrice
+                                        )
+                                    )
+                                },
+                                onPositionEntryPriceTap = { tappedPrice ->
+                                    val riskDist = abs((entryText.toDoubleOrNull() ?: tech.currentPrice) - (stopLossText.toDoubleOrNull() ?: tech.stopLossLevel))
+                                        .coerceAtLeast(tech.atr14 * 1.2)
+                                    val rewardDist = abs((targetText.toDoubleOrNull() ?: tech.takeProfit1) - (entryText.toDoubleOrNull() ?: tech.currentPrice))
+                                        .coerceAtLeast(riskDist * 1.8)
+                                    entryText = formatAssetNumber(tappedPrice, q.exchange, q.symbol)
+                                    if (plannerIsLong) {
+                                        stopLossText = formatAssetNumber((tappedPrice - riskDist).coerceAtLeast(1e-7), q.exchange, q.symbol)
+                                        targetText = formatAssetNumber(tappedPrice + rewardDist, q.exchange, q.symbol)
+                                    } else {
+                                        stopLossText = formatAssetNumber(tappedPrice + riskDist, q.exchange, q.symbol)
+                                        targetText = formatAssetNumber((tappedPrice - rewardDist).coerceAtLeast(1e-7), q.exchange, q.symbol)
+                                    }
+                                    showPositionBoxOnChart = true
+                                },
+                                onDrawingHintChange = { drawingHint = it },
+                                compactTerminalMode = true
+                            )
+
+                            if (showOscillatorPane) {
+                                OscillatorSubChart(
+                                    technicals = tech,
+                                    oscillatorType = selectedOscillator,
+                                    hasForecastGap = true,
+                                    visibleStartIndex = chartVisibleStart,
+                                    visibleCount = chartVisibleCount,
+                                    selectedIndex = selectedChartBarIdx,
+                                    paneHeight = 76.dp
                                 )
                             }
 
-                            if (activeDockTab != ProDockTab.MAX_CHART) {
-                                ProDockTabContent(
-                                    tab = activeDockTab,
-                                    bundle = bundle,
-                                    currency = currency,
-                                    aiForecast = aiForecast,
-                                    isAiLoading = isAiLoading,
-                                    riskProfile = riskProfile,
-                                    plannerIsLong = plannerIsLong,
-                                    onToggleDirection = { isL -> plannerIsLong = isL; showPositionBoxOnChart = true },
-                                    capitalText = capitalText,
-                                    onCapitalChange = { capitalText = it },
-                                    riskPctText = riskPctText,
-                                    onRiskPctChange = { riskPctText = it },
-                                    entryText = entryText,
-                                    onEntryChange = { entryText = it },
-                                    stopLossText = stopLossText,
-                                    onStopLossChange = { stopLossText = it },
-                                    targetText = targetText,
-                                    onTargetChange = { targetText = it },
-                                    showPositionBoxOnChart = showPositionBoxOnChart,
-                                    onTogglePositionBox = { showPositionBoxOnChart = !showPositionBoxOnChart },
-                                    selectedChartBarIdx = selectedChartBarIdx,
-                                    onJumpToMarkerBar = { barIdx -> onSelectedChartBarIdxChange(barIdx) },
-                                    onRunAiVerify = onRunAiVerify,
-                                    onQuickCreateAlert = onQuickCreateAlert,
-                                    onAddTrackedPosition = onAddTrackedPosition
-                                )
-                            }
+                            ProDockTabContent(
+                                tab = activeDockTab,
+                                bundle = bundle,
+                                currency = currency,
+                                aiForecast = aiForecast,
+                                isAiLoading = isAiLoading,
+                                riskProfile = riskProfile,
+                                plannerIsLong = plannerIsLong,
+                                onToggleDirection = { isL -> plannerIsLong = isL; showPositionBoxOnChart = true },
+                                capitalText = capitalText,
+                                onCapitalChange = { capitalText = it },
+                                riskPctText = riskPctText,
+                                onRiskPctChange = { riskPctText = it },
+                                entryText = entryText,
+                                onEntryChange = { entryText = it },
+                                stopLossText = stopLossText,
+                                onStopLossChange = { stopLossText = it },
+                                targetText = targetText,
+                                onTargetChange = { targetText = it },
+                                showPositionBoxOnChart = showPositionBoxOnChart,
+                                onTogglePositionBox = { showPositionBoxOnChart = !showPositionBoxOnChart },
+                                selectedChartBarIdx = selectedChartBarIdx,
+                                onJumpToMarkerBar = { barIdx -> onSelectedChartBarIdxChange(barIdx) },
+                                onRunAiVerify = onRunAiVerify,
+                                onQuickCreateAlert = onQuickCreateAlert,
+                                onAddTrackedPosition = onAddTrackedPosition
+                            )
                         }
                     }
                 }
 
-                // 5. Bottom TradingView Pro Dock Selector
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // 5. Sleek TradingView Pro Bottom Dock Selector
+                Surface(
+                    color = TerminalSurface,
+                    border = BorderStroke(1.dp, TerminalBorder),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    ProDockTab.entries.forEach { tab ->
-                        val selected = activeDockTab == tab
-                        FilterChip(
-                            selected = selected,
-                            onClick = { activeDockTab = tab },
-                            label = {
-                                Text(
-                                    text = tab.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AiCyanDim,
-                                selectedLabelColor = AiCyan
-                            ),
-                            modifier = Modifier.testTag("dock_tab_${tab.name.lowercase()}")
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProDockTab.entries.forEach { tab ->
+                            val selected = activeDockTab == tab
+                            CompactPillTab(
+                                label = tab.label,
+                                selected = selected,
+                                onClick = { activeDockTab = tab },
+                                modifier = Modifier.testTag("dock_tab_${tab.name.lowercase()}")
+                            )
+                        }
                     }
                 }
             }
         }
-    }
 }
 
 @Composable

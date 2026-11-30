@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CandlestickChart
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Psychology
@@ -36,6 +38,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -63,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -81,11 +85,15 @@ import com.example.data.firebase.evaluateFirebaseReadiness
 import com.example.data.firebase.safeFirebaseAuth
 import com.example.data.firebase.safeFirebaseFirestore
 import com.example.data.model.ChartTimeframe
+import com.example.data.model.UiState
 import com.example.data.remote.MarketDataRepository
 import com.example.notifications.RiskAlertNotifier
 import com.example.worker.AlertMonitorScheduler
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.AddRiskAlertDialog
 import com.example.ui.components.ErrorCard
+import com.example.ui.components.FullScreenTradingViewTerminal
+import com.example.ui.components.LoadingCard
 import com.example.ui.screens.AiLabScreen
 import com.example.ui.screens.MarketsScreen
 import com.example.ui.screens.RiskAlertsScreen
@@ -388,6 +396,24 @@ private fun AuthenticatedShell(
 
     val triggeredAlerts by viewModel.triggeredRiskAlerts.collectAsStateWithLifecycle()
     val feedbackMessage by viewModel.feedbackMessage.collectAsStateWithLifecycle()
+    val isFullScreenChartOpen by viewModel.isFullScreenChartOpen.collectAsStateWithLifecycle()
+    val isChartLoading by viewModel.isChartLoading.collectAsStateWithLifecycle()
+    val stockIntelState by viewModel.stockIntelligenceState.collectAsStateWithLifecycle()
+    val aiForecastState by viewModel.aiForecastState.collectAsStateWithLifecycle()
+    val watchlistState by viewModel.watchlistState.collectAsStateWithLifecycle()
+    val riskProfileState by viewModel.riskProfileState.collectAsStateWithLifecycle()
+    val selectedSymbol by viewModel.selectedSymbol.collectAsStateWithLifecycle()
+    val selectedTimeframe by viewModel.selectedTimeframe.collectAsStateWithLifecycle()
+    val isLiveChartEnabled by viewModel.isLiveChartEnabled.collectAsStateWithLifecycle()
+    val lastChartUpdatedMs by viewModel.lastChartUpdatedMs.collectAsStateWithLifecycle()
+    val chartPrefs by viewModel.chartPrefs.collectAsStateWithLifecycle()
+    val selectedChartBarIdx by viewModel.selectedChartBarIdx.collectAsStateWithLifecycle()
+    val chartVisibleStart by viewModel.chartVisibleStart.collectAsStateWithLifecycle()
+    val chartVisibleCount by viewModel.chartVisibleCount.collectAsStateWithLifecycle()
+
+    var showFullScreenAlertDialog by remember { mutableStateOf(false) }
+    var fullScreenAlertPrefillStop by remember { mutableStateOf<Double?>(null) }
+
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(currentUserId) {
@@ -572,6 +598,140 @@ private fun AuthenticatedShell(
                     }
                 }
             }
+        }
+
+        if (isFullScreenChartOpen) {
+            val currentSuccess = (stockIntelState as? UiState.Success)?.data
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(20f)
+            ) {
+                if (currentSuccess != null) {
+                    val aiForecast = (aiForecastState as? UiState.Success)?.data
+                    val watchlistItems = (watchlistState as? UiState.Success)?.data.orEmpty()
+                    FullScreenTradingViewTerminal(
+                        bundle = currentSuccess,
+                        selectedTimeframe = selectedTimeframe,
+                        aiForecast = aiForecast,
+                        isAiLoading = aiForecastState is UiState.Loading,
+                        riskProfile = riskProfileState,
+                        watchlist = watchlistItems,
+                        isLiveStreaming = isLiveChartEnabled,
+                        lastUpdatedMs = lastChartUpdatedMs,
+                        showBuySellMarkers = chartPrefs.showBuySellMarkers,
+                        onToggleBuySellMarkers = { viewModel.updateChartPrefs { it.copy(showBuySellMarkers = !it.showBuySellMarkers) } },
+                        showTrendlines = chartPrefs.showTrendlines,
+                        onToggleTrendlines = { viewModel.updateChartPrefs { it.copy(showTrendlines = !it.showTrendlines) } },
+                        showAutoPatterns = chartPrefs.showAutoPatterns,
+                        onToggleAutoPatterns = { viewModel.updateChartPrefs { it.copy(showAutoPatterns = !it.showAutoPatterns) } },
+                        showFibonacci = chartPrefs.showFibonacci,
+                        onToggleFibonacci = { viewModel.updateChartPrefs { it.copy(showFibonacci = !it.showFibonacci) } },
+                        showSupertrend = chartPrefs.showSupertrend,
+                        onToggleSupertrend = { viewModel.updateChartPrefs { it.copy(showSupertrend = !it.showSupertrend) } },
+                        showVwap = chartPrefs.showVwap,
+                        onToggleVwap = { viewModel.updateChartPrefs { it.copy(showVwap = !it.showVwap) } },
+                        showBollinger = chartPrefs.showBollinger,
+                        onToggleBollinger = { viewModel.updateChartPrefs { it.copy(showBollinger = !it.showBollinger) } },
+                        showVolumeProfile = chartPrefs.showVolumeProfile,
+                        onToggleVolumeProfile = { viewModel.updateChartPrefs { it.copy(showVolumeProfile = !it.showVolumeProfile) } },
+                        showIchimoku = chartPrefs.showIchimoku,
+                        onToggleIchimoku = { viewModel.updateChartPrefs { it.copy(showIchimoku = !it.showIchimoku) } },
+                        showSmartMoney = chartPrefs.showSmartMoney,
+                        onToggleSmartMoney = { viewModel.updateChartPrefs { it.copy(showSmartMoney = !it.showSmartMoney) } },
+                        selectedOscillator = chartPrefs.selectedOscillator,
+                        onSelectOscillator = { osc -> viewModel.updateChartPrefs { it.copy(selectedOscillator = osc) } },
+                        selectedChartBarIdx = selectedChartBarIdx,
+                        onSelectedChartBarIdxChange = { viewModel.setSelectedChartBarIdx(it) },
+                        chartVisibleStart = chartVisibleStart,
+                        chartVisibleCount = chartVisibleCount,
+                        onViewportChanged = { start, count ->
+                            viewModel.setChartViewport(start, count)
+                        },
+                        onSelectTimeframe = { tf -> viewModel.selectTimeframe(tf) },
+                        onSelectSymbol = { sym, exch -> viewModel.selectStock(sym, exch, selectedTimeframe) },
+                        onToggleLiveStreaming = { viewModel.toggleLiveChart() },
+                        onManualRefresh = { viewModel.loadStockIntelligence(forceRefresh = true) },
+                        onRunAiVerify = { viewModel.runAiForecast() },
+                        onOpenAlertDialog = { prefillPrice ->
+                            fullScreenAlertPrefillStop = prefillPrice ?: currentSuccess.technicals.stopLossLevel
+                            showFullScreenAlertDialog = true
+                        },
+                        onQuickCreateAlert = { sym, type, threshold, notes ->
+                            viewModel.addRiskAlert(sym, type, threshold, notes)
+                            AlertMonitorScheduler.runImmediateCheck(context, forceNotify = false)
+                        },
+                        onAddTrackedPosition = { sym, exch, company, shares, entry, stopLoss, target, riskPct ->
+                            viewModel.addPosition(
+                                symbol = sym,
+                                exchange = exch,
+                                companyName = company,
+                                shares = shares,
+                                avgEntryPrice = entry,
+                                stopLossPrice = stopLoss,
+                                takeProfitPrice = target,
+                                maxRiskPercent = riskPct,
+                                notes = "Added from Full-Screen TradingView Terminal"
+                            )
+                        },
+                        isChartLoading = isChartLoading,
+                        onDismiss = { viewModel.closeFullScreenChart() }
+                    )
+                } else {
+                    BackHandler { viewModel.closeFullScreenChart() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(ObsidianBg)
+                            .windowInsetsPadding(WindowInsets.safeDrawing)
+                            .padding(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$selectedSymbol • Full-Screen Terminal",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = { viewModel.closeFullScreenChart() },
+                                modifier = Modifier.size(48.dp).testTag("close_full_chart_button")
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Close Full-Screen Chart")
+                            }
+                        }
+                        Box(
+                            modifier = Modifier.align(Alignment.Center).widthIn(max = 520.dp)
+                        ) {
+                            when (val st = stockIntelState) {
+                                is UiState.Error -> ErrorCard(
+                                    message = st.message,
+                                    onRetry = { viewModel.loadStockIntelligence(forceRefresh = true) }
+                                )
+                                else -> LoadingCard("Loading real-time OHLCV chart for $selectedSymbol...")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showFullScreenAlertDialog) {
+            val bundle = (stockIntelState as? UiState.Success)?.data
+            AddRiskAlertDialog(
+                prefillSymbol = selectedSymbol,
+                prefillPrice = bundle?.quote?.price,
+                prefillStopLoss = fullScreenAlertPrefillStop ?: bundle?.technicals?.stopLossLevel,
+                onDismiss = { showFullScreenAlertDialog = false },
+                onSave = { sym, type, threshold, notes ->
+                    viewModel.addRiskAlert(sym, type, threshold, notes)
+                    AlertMonitorScheduler.runImmediateCheck(context, forceNotify = false)
+                    showFullScreenAlertDialog = false
+                }
+            )
         }
     }
 }

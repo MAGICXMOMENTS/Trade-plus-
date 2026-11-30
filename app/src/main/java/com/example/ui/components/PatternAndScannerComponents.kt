@@ -31,8 +31,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -200,7 +198,7 @@ fun LiveIntradayScannerSection(
                 }
             }
 
-            // Timeframe (5m / 15m / 1h) & Setup Filter Chips
+            // Timeframe & Setup Filters — cleanly separated pill rows
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -209,26 +207,28 @@ fun LiveIntradayScannerSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 listOf(ChartTimeframe.MIN5, ChartTimeframe.MIN15, ChartTimeframe.H1).forEach { tf ->
-                    FilterChip(
+                    CompactPillTab(
+                        label = tf.label,
                         selected = selectedTimeframe == tf,
                         onClick = { onSelectTimeframe(tf) },
-                        label = { Text(tf.label, fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = AiCyanDim,
-                            selectedLabelColor = AiCyan
-                        ),
+                        accentColor = AiCyan,
+                        accentContainer = AiCyanDim,
                         modifier = Modifier.testTag("scanner_tf_${tf.name.lowercase()}")
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .size(width = 1.dp, height = 22.dp)
+                        .background(TerminalBorder)
+                )
                 ScannerSetupFilter.entries.forEach { f ->
-                    FilterChip(
+                    CompactPillTab(
+                        label = f.label,
                         selected = filter == f,
                         onClick = { filter = f },
-                        label = { Text(f.label) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = TerminalSurfaceElevated,
-                            selectedLabelColor = MaterialTheme.colorScheme.onSurface
-                        ),
+                        accentColor = MaterialTheme.colorScheme.onSurface,
+                        accentContainer = TerminalSurfaceElevated,
                         modifier = Modifier.testTag("scanner_filter_${f.name.lowercase()}")
                     )
                 }

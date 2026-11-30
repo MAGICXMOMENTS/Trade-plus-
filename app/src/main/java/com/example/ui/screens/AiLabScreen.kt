@@ -28,15 +28,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +51,7 @@ import com.example.data.model.UiState
 import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import com.example.quant.StrongPredictionResult
+import com.example.ui.components.CompactPillTab
 import com.example.ui.components.ErrorCard
 import com.example.ui.components.InstitutionalQuantEdgeCard
 import com.example.ui.components.InteractivePositionCalculatorCard
@@ -59,6 +60,7 @@ import com.example.ui.components.LoadingCard
 import com.example.ui.components.MultiAiEnsembleCard
 import com.example.ui.components.RlActionBadge
 import com.example.ui.components.RlEquityCurveChart
+import com.example.ui.components.TerminalSegmentedTabBar
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
 import com.example.ui.theme.BearCoral
@@ -77,6 +79,12 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.TradePulseViewModel
 import java.util.Locale
 
+private enum class AiLabWorkspaceTab(val label: String) {
+    AI_FORECAST("AI Forecast"),
+    QUANT_RL("Quant & RL"),
+    RISK_TOOLS("Risk Tools")
+}
+
 @Composable
 fun AiLabScreen(
     viewModel: TradePulseViewModel,
@@ -89,11 +97,13 @@ fun AiLabScreen(
     val watchlistUi by viewModel.watchlistState.collectAsStateWithLifecycle()
     val riskProfile by viewModel.riskProfileState.collectAsStateWithLifecycle()
 
+    var activeTab by remember { mutableStateOf(AiLabWorkspaceTab.AI_FORECAST) }
+
     val quickTickers = remember(positionsUi, watchlistUi, selectedSymbol) {
         val pos = (positionsUi as? UiState.Success)?.data
             ?.filter { it.statusEnum() == PositionStatus.ACTIVE }?.map { it.symbol }.orEmpty()
         val watch = (watchlistUi as? UiState.Success)?.data?.map { it.symbol }.orEmpty()
-        (listOf(selectedSymbol) + pos + watch + listOf("RELIANCE", "TCS", "HDFCBANK", "NVDA", "AAPL", "MSFT", "TSLA")).distinct().take(12)
+        (listOf(selectedSymbol) + pos + watch + listOf("NVDA", "BTCUSDT", "EURUSD", "XAUUSD", "RELIANCE", "TCS")).distinct().take(10)
     }
 
     Box(
@@ -113,15 +123,17 @@ fun AiLabScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Q-LEARNING, AI FORECAST & PRO TOOLS",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = AiCyan
+                            text = "INSTITUTIONAL QUANT & AI SUITE",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AiCyan,
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "AI, RL & Trading Lab",
-                            style = MaterialTheme.typography.headlineMedium
+                            text = "AI & RL Lab",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                     Surface(
@@ -133,6 +145,7 @@ fun AiLabScreen(
                             text = selectedSymbol,
                             style = MonoNumericMedium,
                             color = BullEmerald,
+                            fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -147,20 +160,16 @@ fun AiLabScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     quickTickers.forEach { sym ->
-                        FilterChip(
+                        CompactPillTab(
+                            label = sym,
                             selected = sym.equals(selectedSymbol, ignoreCase = true),
-                            onClick = { viewModel.selectStock(sym) },
-                            label = { Text(sym) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AiCyanDim,
-                                selectedLabelColor = AiCyan
-                            )
+                            onClick = { viewModel.selectStock(sym) }
                         )
                     }
-                    FilterChip(
+                    CompactPillTab(
+                        label = "+ Browse",
                         selected = false,
-                        onClick = onOpenMarkets,
-                        label = { Text("+ Search Stock") }
+                        onClick = onOpenMarkets
                     )
                 }
             }
@@ -177,92 +186,107 @@ fun AiLabScreen(
                     val currency = currencyFor(q.exchange, q.symbol)
 
                     item {
-                        PredictionLabSummaryCard(
-                            prediction = pred,
-                            currencySymbol = currency,
-                            currentPrice = q.price
+                        TerminalSegmentedTabBar(
+                            items = AiLabWorkspaceTab.entries,
+                            selectedItem = activeTab,
+                            labelFor = { it.label },
+                            onSelect = { activeTab = it },
+                            tagPrefix = "ailab_tab"
                         )
                     }
 
-                    pred.institutionalReport?.let { instReport ->
-                        item {
-                            InstitutionalQuantEdgeCard(
-                                currency = currency,
-                                report = instReport
-                            )
-                        }
-                    }
+                    when (activeTab) {
+                        AiLabWorkspaceTab.AI_FORECAST -> {
+                            item {
+                                Button(
+                                    onClick = { viewModel.runAiForecast() },
+                                    enabled = forecastState !is UiState.Loading,
+                                    colors = ButtonDefaults.buttonColors(containerColor = BullEmerald, contentColor = ObsidianBg),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(52.dp)
+                                        .testTag("run_ai_forecast_button")
+                                ) {
+                                    if (forecastState is UiState.Loading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            color = ObsidianBg,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.size(10.dp))
+                                        Text("Comparing Multiple AIs...", fontWeight = FontWeight.Bold)
+                                    } else {
+                                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.size(8.dp))
+                                        Text("Run Multi-AI Ensemble Prediction", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
 
-                    item {
-                        RlDecisionCard(rl = rl)
-                    }
+                            when (val fState = forecastState) {
+                                is UiState.Error -> item {
+                                    ErrorCard(fState.message, onRetry = { viewModel.runAiForecast() })
+                                }
+                                is UiState.Success -> item {
+                                    MultiAiEnsembleCard(
+                                        forecast = fState.data,
+                                        currencySymbol = currency,
+                                        currentPrice = q.price
+                                    )
+                                }
+                                else -> Unit
+                            }
 
-                    item {
-                        RlEquityCurveChart(
-                            strategyCurve = rl.strategyEquityCurve,
-                            benchmarkCurve = rl.benchmarkEquityCurve
-                        )
-                    }
-
-                    // Interactive Position Sizing & R:R Calculator Tool
-                    item {
-                        InteractivePositionCalculatorCard(
-                            symbol = q.symbol,
-                            currencySymbol = currency,
-                            defaultCapital = riskProfile.accountCapital,
-                            defaultRiskPct = riskProfile.defaultRiskPerTradePct,
-                            technicals = tech
-                        )
-                    }
-
-                    // Key Support/Resistance Pivots & Fibonacci Tool
-                    item {
-                        KeyLevelsAndPivotsCard(
-                            currencySymbol = currency,
-                            technicals = tech
-                        )
-                    }
-
-                    // AI Predictive Forecasting Section
-                    item {
-                        Button(
-                            onClick = { viewModel.runAiForecast() },
-                            enabled = forecastState !is UiState.Loading,
-                            colors = ButtonDefaults.buttonColors(containerColor = BullEmerald, contentColor = ObsidianBg),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("run_ai_forecast_button")
-                        ) {
-                            if (forecastState is UiState.Loading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    color = ObsidianBg,
-                                    strokeWidth = 2.dp
+                            item {
+                                PredictionLabSummaryCard(
+                                    prediction = pred,
+                                    currencySymbol = currency,
+                                    currentPrice = q.price
                                 )
-                                Spacer(modifier = Modifier.size(10.dp))
-                                Text("Comparing Multiple AIs...", fontWeight = FontWeight.Bold)
-                            } else {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text("Run Multi-AI Ensemble Prediction", fontWeight = FontWeight.Bold)
                             }
                         }
-                    }
 
-                    when (val fState = forecastState) {
-                        is UiState.Error -> item {
-                            ErrorCard(fState.message, onRetry = { viewModel.runAiForecast() })
+                        AiLabWorkspaceTab.QUANT_RL -> {
+                            pred.institutionalReport?.let { instReport ->
+                                item {
+                                    InstitutionalQuantEdgeCard(
+                                        currency = currency,
+                                        report = instReport
+                                    )
+                                }
+                            }
+
+                            item {
+                                RlDecisionCard(rl = rl)
+                            }
+
+                            item {
+                                RlEquityCurveChart(
+                                    strategyCurve = rl.strategyEquityCurve,
+                                    benchmarkCurve = rl.benchmarkEquityCurve
+                                )
+                            }
                         }
-                        is UiState.Success -> item {
-                            MultiAiEnsembleCard(
-                                forecast = fState.data,
-                                currencySymbol = currency,
-                                currentPrice = q.price
-                            )
+
+                        AiLabWorkspaceTab.RISK_TOOLS -> {
+                            item {
+                                InteractivePositionCalculatorCard(
+                                    symbol = q.symbol,
+                                    currencySymbol = currency,
+                                    defaultCapital = riskProfile.accountCapital,
+                                    defaultRiskPct = riskProfile.defaultRiskPerTradePct,
+                                    technicals = tech
+                                )
+                            }
+
+                            item {
+                                KeyLevelsAndPivotsCard(
+                                    currencySymbol = currency,
+                                    technicals = tech
+                                )
+                            }
                         }
-                        else -> Unit
                     }
                 }
                 else -> Unit
