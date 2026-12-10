@@ -21,18 +21,28 @@ object ChartPatternAndTrendEngine {
         atrSeries: List<Double?>,
         squeezeMomentumSeries: List<Double?> = emptyList(),
         squeezeOnSeries: List<Boolean?> = emptyList(),
-        currencySymbol: String = "$"
+        currencySymbol: String = "$",
+        exchange: String = "",
+        symbol: String = ""
     ): ChartStructureAnalysis {
         if (bars.size < 12) return ChartStructureAnalysis()
 
-        val lastPrice = bars.last().close
+        val lastPrice = bars.last().close.coerceAtLeast(1e-8)
         val fallbackAtr = ((bars.takeLast(14).maxOf { it.high } - bars.takeLast(14).minOf { it.low }) / 6.0)
-            .coerceAtLeast(lastPrice * 0.005)
-        val atr = (atrSeries.lastOrNull { it != null } ?: fallbackAtr).coerceAtLeast(lastPrice * 0.003)
+            .coerceAtLeast(lastPrice * 0.0004)
+        val atr = (atrSeries.lastOrNull { it != null } ?: fallbackAtr).coerceAtLeast((lastPrice * 0.0003).coerceAtLeast(1e-8))
 
         val trendlines = computeAutoTrendlines(bars, atr)
         val autoFib = computeAutoFibonacci(bars)
-        val patterns = detectPatternsWithHistoricalOdds(bars, atrSeries, atr, trendlines, currencySymbol)
+        val patterns = detectPatternsWithHistoricalOdds(
+            bars = bars,
+            atrSeries = atrSeries,
+            atr = atr,
+            trendlines = trendlines,
+            currencySymbol = currencySymbol,
+            exchange = exchange,
+            symbol = symbol
+        )
         val bots = buildPatternBots(
             bars = bars,
             atr = atr,
@@ -40,7 +50,9 @@ object ChartPatternAndTrendEngine {
             autoFib = autoFib,
             patterns = patterns,
             squeezeMomentumSeries = squeezeMomentumSeries,
-            squeezeOnSeries = squeezeOnSeries
+            squeezeOnSeries = squeezeOnSeries,
+            exchange = exchange,
+            symbol = symbol
         )
 
         return ChartStructureAnalysis(
@@ -205,7 +217,7 @@ object ChartPatternAndTrendEngine {
         }
         val swingLow = bars[lowIdx].low
         val swingHigh = bars[highIdx].high
-        val range = (swingHigh - swingLow).coerceAtLeast(1e-7)
+        val range = (swingHigh - swingLow).coerceAtLeast((swingHigh * 1e-6).coerceAtLeast(1e-9))
         val isBullishImpulse = lowIdx <= highIdx
 
         val l236: Double
@@ -284,7 +296,9 @@ object ChartPatternAndTrendEngine {
         atrSeries: List<Double?>,
         atr: Double,
         trendlines: List<AutoTrendline>,
-        currencySymbol: String
+        currencySymbol: String,
+        exchange: String = "",
+        symbol: String = ""
     ): List<RecognizedPattern> {
         if (bars.size < 14) return emptyList()
 
@@ -328,7 +342,7 @@ object ChartPatternAndTrendEngine {
                         backtest = bt,
                         target = target,
                         invalidation = inv,
-                        summary = "Higher lows pressuring horizontal ceiling (${fmtP(currencySymbol, resLine.projectedCurrentPrice)}).",
+                        summary = "Higher lows pressuring horizontal ceiling (${fmtP(currencySymbol, resLine.projectedCurrentPrice, exchange, symbol)}).",
                         lines = listOf(resSeg, supSeg)
                     )
                 }
@@ -345,7 +359,7 @@ object ChartPatternAndTrendEngine {
                         backtest = bt,
                         target = target,
                         invalidation = inv,
-                        summary = "Lower highs compressing into flat floor (${fmtP(currencySymbol, supLine.projectedCurrentPrice)}).",
+                        summary = "Lower highs compressing into flat floor (${fmtP(currencySymbol, supLine.projectedCurrentPrice, exchange, symbol)}).",
                         lines = listOf(resSeg, supSeg)
                     )
                 }
@@ -374,7 +388,7 @@ object ChartPatternAndTrendEngine {
                         backtest = bt,
                         target = (supLine.projectedCurrentPrice - atr * 2.2).coerceAtLeast(1e-7),
                         invalidation = resLine.projectedCurrentPrice + atr * 0.5,
-                        summary = "Upside slope narrowing; watch for support breakdown below ${fmtP(currencySymbol, supLine.projectedCurrentPrice)}.",
+                        summary = "Upside slope narrowing; watch for support breakdown below ${fmtP(currencySymbol, supLine.projectedCurrentPrice, exchange, symbol)}.",
                         lines = listOf(resSeg, supSeg)
                     )
                 }
@@ -460,7 +474,7 @@ object ChartPatternAndTrendEngine {
                         backtest = bt,
                         target = neckline + (neckline - min(l1.price, l2.price)) * 0.75,
                         invalidation = (min(l1.price, l2.price) - atr * 0.5).coerceAtLeast(1e-7),
-                        summary = "Dual support retest around ${fmtP(currencySymbol, (l1.price + l2.price) / 2.0)} targeting neckline ${fmtP(currencySymbol, neckline)}.",
+                        summary = "Dual support retest around ${fmtP(currencySymbol, (l1.price + l2.price) / 2.0, exchange, symbol)} targeting neckline ${fmtP(currencySymbol, neckline, exchange, symbol)}.",
                         lines = wLines
                     )
                 }
@@ -487,7 +501,7 @@ object ChartPatternAndTrendEngine {
                         backtest = bt,
                         target = (neckline - (max(h1.price, h2.price) - neckline) * 0.75).coerceAtLeast(1e-7),
                         invalidation = max(h1.price, h2.price) + atr * 0.5,
-                        summary = "Dual supply rejection around ${fmtP(currencySymbol, (h1.price + h2.price) / 2.0)} watching ${fmtP(currencySymbol, neckline)} neckline.",
+                        summary = "Dual supply rejection around ${fmtP(currencySymbol, (h1.price + h2.price) / 2.0, exchange, symbol)} watching ${fmtP(currencySymbol, neckline, exchange, symbol)} neckline.",
                         lines = mLines
                     )
                 }
@@ -513,7 +527,7 @@ object ChartPatternAndTrendEngine {
                     backtest = bt,
                     target = last.close + poleMove * 0.75,
                     invalidation = (flagLow - atr * 0.4).coerceAtLeast(1e-7),
-                    summary = "Tight consolidation holding upper half of ${fmtP(currencySymbol, poleMove)} impulse pole.",
+                    summary = "Tight consolidation holding upper half of ${fmtP(currencySymbol, poleMove, exchange, symbol)} impulse pole.",
                     lines = listOf(
                         PatternLineSegment(poleStart, bars[poleStart].open, poleEnd, bars[poleEnd].close, true),
                         PatternLineSegment(poleEnd, flagHigh, n - 1, last.high, true)
@@ -634,9 +648,9 @@ object ChartPatternAndTrendEngine {
             if (j - lastMatchIdx < 3) continue
             val b = bars[j]
             val p = bars[j - 1]
-            val atrJ = (atrSeries.getOrNull(j) ?: ((b.high - b.low).coerceAtLeast(b.close * 0.01)))
-                .coerceAtLeast(b.close * 0.004)
-            val rangeJ = (b.high - b.low).coerceAtLeast(1e-6)
+            val atrJ = (atrSeries.getOrNull(j) ?: ((b.high - b.low).coerceAtLeast(b.close * 0.001)))
+                .coerceAtLeast((b.close * 0.0003).coerceAtLeast(1e-8))
+            val rangeJ = (b.high - b.low).coerceAtLeast((b.close * 1e-6).coerceAtLeast(1e-9))
             val bodyJ = abs(b.close - b.open)
             val prevHigh5 = (max(0, j - 6) until j).maxOf { bars[it].high }
             val prevLow5 = (max(0, j - 6) until j).minOf { bars[it].low }
@@ -750,7 +764,9 @@ object ChartPatternAndTrendEngine {
         autoFib: AutoFibonacciSetup?,
         patterns: List<RecognizedPattern>,
         squeezeMomentumSeries: List<Double?>,
-        squeezeOnSeries: List<Boolean?>
+        squeezeOnSeries: List<Boolean?>,
+        exchange: String = "",
+        symbol: String = ""
     ): List<PatternBotStatus> {
         val last = bars.last()
         val price = last.close
@@ -828,6 +844,7 @@ object ChartPatternAndTrendEngine {
         // Bot 3: Historical-Odds Pattern Bot
         val topPattern = patterns.firstOrNull()
         if (topPattern != null) {
+            val patBull = topPattern.isBullish != false
             bots += PatternBotStatus(
                 botName = "Pattern Odds Bot",
                 stateLabel = when {
@@ -838,8 +855,8 @@ object ChartPatternAndTrendEngine {
                 isBullish = topPattern.isBullish,
                 triggerCondition = "${topPattern.name} (${topPattern.historicalWinRatePct}% historical odds)",
                 entryPrice = price,
-                stopLossPrice = topPattern.invalidationPrice ?: (price - 1.6 * atr).coerceAtLeast(1e-7),
-                targetPrice = topPattern.targetPrice ?: (price + 2.4 * atr),
+                stopLossPrice = topPattern.invalidationPrice ?: if (patBull) (price - 1.6 * atr).coerceAtLeast(1e-9) else price + 1.6 * atr,
+                targetPrice = topPattern.targetPrice ?: if (patBull) price + 2.4 * atr else (price - 2.4 * atr).coerceAtLeast(1e-9),
                 confidencePct = topPattern.confidencePct
             )
         }
@@ -859,7 +876,7 @@ object ChartPatternAndTrendEngine {
                     else -> "WATCHING"
                 },
                 isBullish = if (firedBull) true else if (firedBear) false else null,
-                triggerCondition = if (sqzOn == true) "Volatility squeeze compressed — breakout imminent" else "Squeeze momentum ${if (sqzCur >= 0) "+" else ""}${formatAssetNumber(sqzCur)}",
+                triggerCondition = if (sqzOn == true) "Volatility squeeze compressed — breakout imminent" else "Squeeze momentum ${if (sqzCur >= 0) "+" else ""}${formatAssetNumber(sqzCur, exchange = exchange, symbol = symbol)}",
                 entryPrice = price,
                 stopLossPrice = if (sqzCur >= 0) (price - 1.5 * atr).coerceAtLeast(1e-7) else price + 1.5 * atr,
                 targetPrice = if (sqzCur >= 0) price + 2.5 * atr else (price - 2.5 * atr).coerceAtLeast(1e-7),
@@ -870,6 +887,6 @@ object ChartPatternAndTrendEngine {
         return bots
     }
 
-    private fun fmtP(currency: String, v: Double): String =
-        "$currency${formatAssetNumber(v)}"
+    private fun fmtP(currency: String, v: Double, exchange: String = "", symbol: String = ""): String =
+        "$currency${formatAssetNumber(v, exchange = exchange, symbol = symbol)}"
 }

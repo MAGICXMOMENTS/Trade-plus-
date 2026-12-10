@@ -58,6 +58,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +79,7 @@ import com.example.data.model.OscillatorType
 import com.example.data.model.TimeframeCategory
 import com.example.data.model.UiState
 import com.example.data.model.formatAssetNumber
+import com.example.data.model.watchlistSymbolsMatch
 import com.example.data.remote.currencyFor
 import com.example.quant.StrongPredictionResult
 import com.example.quant.TradeSuggestion
@@ -151,9 +155,19 @@ fun StockDetailScreen(
     val chartVisibleStart by viewModel.chartVisibleStart.collectAsStateWithLifecycle()
     val chartVisibleCount by viewModel.chartVisibleCount.collectAsStateWithLifecycle()
 
-    DisposableEffect(Unit) {
-        viewModel.startLiveChartStream()
-        onDispose { viewModel.stopLiveChartStream() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        viewModel.setDetailChartActive(true)
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppResumedForLiveChart()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setDetailChartActive(false)
+        }
     }
 
     var selectedCategory by remember { mutableStateOf(TimeframeCategory.ALL) }
@@ -163,8 +177,11 @@ fun StockDetailScreen(
     var customPrefillAlertStop by remember { mutableStateOf<Double?>(null) }
     var showAlertDialog by remember { mutableStateOf(false) }
 
-    val inWatchlist = remember(watchlistUi, selectedSymbol) {
-        (watchlistUi as? UiState.Success)?.data?.any { it.symbol.equals(selectedSymbol, ignoreCase = true) } == true
+    val quoteExchange = (intelState as? UiState.Success)?.data?.quote?.exchange.orEmpty()
+    val inWatchlist = remember(watchlistUi, selectedSymbol, quoteExchange) {
+        (watchlistUi as? UiState.Success)?.data?.any {
+            watchlistSymbolsMatch(it.symbol, it.exchange, selectedSymbol, quoteExchange)
+        } == true
     }
 
     Box(
@@ -460,6 +477,8 @@ fun StockDetailScreen(
                                     aiForecast = aiForecast,
                                     aiError = (forecastState as? UiState.Error)?.message,
                                     isAiLoading = forecastState is UiState.Loading,
+                                    exchange = q.exchange,
+                                    symbol = q.symbol,
                                     onVerifyWithAi = { viewModel.runAiForecast() },
                                     onExpandChart = { viewModel.openFullScreenChart() },
                                     onSetStopLossAlert = {
@@ -470,7 +489,7 @@ fun StockDetailScreen(
                             }
 
                             item {
-                                PrecisionEntryExitCard(currency = currency, tech = tech)
+                                PrecisionEntryExitCard(currency = currency, tech = tech, exchange = q.exchange)
                             }
 
                             if (tech.tradeMarkers.isNotEmpty()) {
@@ -479,6 +498,8 @@ fun StockDetailScreen(
                                         currency = currency,
                                         markers = tech.tradeMarkers,
                                         isIntraday = selectedTimeframe.isIntraday,
+                                        exchange = q.exchange,
+                                        symbol = q.symbol,
                                         selectedBarIndex = selectedChartBarIdx,
                                         onSelectMarker = { barIdx -> viewModel.setSelectedChartBarIdx(barIdx) }
                                     )
@@ -491,7 +512,9 @@ fun StockDetailScreen(
                                 item {
                                     ChartPatternRecognitionCard(
                                         currency = currency,
-                                        structure = structure
+                                        structure = structure,
+                                        exchange = q.exchange,
+                                        symbol = q.symbol
                                     )
                                 }
                             }
@@ -506,7 +529,9 @@ fun StockDetailScreen(
                                 item {
                                     InstitutionalQuantEdgeCard(
                                         currency = currency,
-                                        report = instReport
+                                        report = instReport,
+                                        exchange = q.exchange,
+                                        symbol = q.symbol
                                     )
                                 }
                             }
@@ -530,7 +555,8 @@ fun StockDetailScreen(
                                             CompactMultiAiComparisonStrip(
                                                 forecast = aiForecast,
                                                 currencySymbol = currency,
-                                                currentPrice = q.price
+                                                currentPrice = q.price,
+                                                exchange = q.exchange
                                             )
                                         }
                                         val aiErr = (forecastState as? UiState.Error)?.message
@@ -581,6 +607,7 @@ fun StockDetailScreen(
                                     defaultCapital = riskProfile.accountCapital,
                                     defaultRiskPct = riskProfile.defaultRiskPerTradePct,
                                     technicals = tech,
+                                    exchange = q.exchange,
                                     onApplyToPositionEditor = { entry, stopLoss, target, shares ->
                                         viewModel.addPosition(
                                             symbol = q.symbol,
@@ -600,14 +627,16 @@ fun StockDetailScreen(
                             item {
                                 KeyLevelsAndPivotsCard(
                                     currencySymbol = currency,
-                                    technicals = tech
+                                    technicals = tech,
+                                    exchange = q.exchange
                                 )
                             }
 
                             item {
                                 TrailingStopAndVolatilityCard(
                                     currencySymbol = currency,
-                                    technicals = tech
+                                    technicals = tech,
+                                    exchange = q.exchange
                                 )
                             }
                         }
@@ -622,6 +651,7 @@ fun StockDetailScreen(
         val bundle = (intelState as? UiState.Success)?.data
         AddRiskAlertDialog(
             prefillSymbol = selectedSymbol,
+            prefillExchange = bundle?.quote?.exchange.orEmpty(),
             prefillPrice = bundle?.quote?.price,
             prefillStopLoss = customPrefillAlertStop ?: bundle?.technicals?.stopLossLevel,
             onDismiss = { showAlertDialog = false },
@@ -950,7 +980,8 @@ private fun CompactChartToolbarAndDrawer(
 @Composable
 private fun PrecisionEntryExitCard(
     currency: String,
-    tech: com.example.data.model.TechnicalAnalysisResult
+    tech: com.example.data.model.TechnicalAnalysisResult,
+    exchange: String = ""
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = TerminalSurface),
@@ -980,13 +1011,13 @@ private fun PrecisionEntryExitCard(
             ) {
                 TradeLevelBox(
                     label = "ENTRY ZONE",
-                    value = "$currency${fmt(tech.entryZoneLow)}–$currency${fmt(tech.entryZoneHigh)}",
+                    value = "$currency${fmt(tech.entryZoneLow, exchange, tech.symbol)}–$currency${fmt(tech.entryZoneHigh, exchange, tech.symbol)}",
                     color = AiCyan,
                     modifier = Modifier.weight(1f)
                 )
                 TradeLevelBox(
                     label = "STOP-LOSS",
-                    value = "$currency${fmt(tech.stopLossLevel)}",
+                    value = "$currency${fmt(tech.stopLossLevel, exchange, tech.symbol)}",
                     color = BearCoral,
                     modifier = Modifier.weight(1f)
                 )
@@ -997,13 +1028,13 @@ private fun PrecisionEntryExitCard(
             ) {
                 TradeLevelBox(
                     label = "TAKE PROFIT 1",
-                    value = "$currency${fmt(tech.takeProfit1)}",
+                    value = "$currency${fmt(tech.takeProfit1, exchange, tech.symbol)}",
                     color = BullEmerald,
                     modifier = Modifier.weight(1f)
                 )
                 TradeLevelBox(
                     label = "TAKE PROFIT 2",
-                    value = "$currency${fmt(tech.takeProfit2)}",
+                    value = "$currency${fmt(tech.takeProfit2, exchange, tech.symbol)}",
                     color = BullEmerald,
                     modifier = Modifier.weight(1f)
                 )
@@ -1087,16 +1118,19 @@ private fun DirectionPredictionCard(
     aiForecast: AiForecastResult?,
     aiError: String? = null,
     isAiLoading: Boolean,
+    exchange: String = "",
+    symbol: String = "",
     onVerifyWithAi: () -> Unit,
     onExpandChart: () -> Unit,
     onSetStopLossAlert: () -> Unit
 ) {
+    val safePrice = currentPrice.coerceAtLeast(1e-7)
     val dirColor = if (predictedUp) BullEmerald else BearCoral
     val dirBg = if (predictedUp) BullEmeraldDim.copy(alpha = 0.45f) else BearCoralDim.copy(alpha = 0.45f)
-    val stopLossDistPct = ((prediction.stopLossPrice - currentPrice) / currentPrice.coerceAtLeast(0.01)) * 100.0
+    val stopLossDistPct = ((prediction.stopLossPrice - safePrice) / safePrice) * 100.0
     val target7d = aiForecast?.projectedTargetBase ?: prediction.target7d
-    val target7dDistPct = ((target7d - currentPrice) / currentPrice.coerceAtLeast(0.01)) * 100.0
-    val target30dDistPct = ((prediction.target30d - currentPrice) / currentPrice.coerceAtLeast(0.01)) * 100.0
+    val target7dDistPct = ((target7d - safePrice) / safePrice) * 100.0
+    val target30dDistPct = ((prediction.target30d - safePrice) / safePrice) * 100.0
     val dirProb = if (predictedUp) prediction.upProbabilityPct else (100 - prediction.upProbabilityPct)
 
     Card(
@@ -1218,7 +1252,7 @@ private fun DirectionPredictionCard(
                 ) {
                     Text(if (aiForecast != null) "AI TARGET" else "7D TARGET", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                     Text(
-                        text = "$currency${fmt(target7d)} (${String.format(Locale.US, "%+.1f%%", target7dDistPct)})",
+                        text = "$currency${fmt(target7d, exchange, symbol)} (${String.format(Locale.US, "%+.1f%%", target7dDistPct)})",
                         style = MonoNumericSmall,
                         color = dirColor
                     )
@@ -1233,7 +1267,7 @@ private fun DirectionPredictionCard(
                 ) {
                     Text("30D HORIZON", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                     Text(
-                        text = "$currency${fmt(prediction.target30d)} (${String.format(Locale.US, "%+.1f%%", target30dDistPct)})",
+                        text = "$currency${fmt(prediction.target30d, exchange, symbol)} (${String.format(Locale.US, "%+.1f%%", target30dDistPct)})",
                         style = MonoNumericSmall,
                         color = AiCyan
                     )
@@ -1257,7 +1291,7 @@ private fun DirectionPredictionCard(
                     Column {
                         Text("PROTECTIVE STOP-LOSS", style = MaterialTheme.typography.labelSmall, color = BearCoral)
                         Text(
-                            text = "$currency${fmt(prediction.stopLossPrice)} (${String.format(Locale.US, "%.1f%%", stopLossDistPct)})",
+                            text = "$currency${fmt(prediction.stopLossPrice, exchange, symbol)} (${String.format(Locale.US, "%.1f%%", stopLossDistPct)})",
                             style = MonoNumericMedium,
                             color = BearCoral,
                             fontWeight = FontWeight.Bold
@@ -1318,7 +1352,8 @@ private fun DirectionPredictionCard(
                 CompactMultiAiComparisonStrip(
                     forecast = aiForecast,
                     currencySymbol = currency,
-                    currentPrice = currentPrice
+                    currentPrice = currentPrice,
+                    exchange = exchange
                 )
             }
 
@@ -1374,6 +1409,8 @@ private fun ChartSignalHistoryCard(
     currency: String,
     markers: List<com.example.data.model.ChartTradeMarker>,
     isIntraday: Boolean,
+    exchange: String = "",
+    symbol: String = "",
     selectedBarIndex: Int? = null,
     onSelectMarker: ((Int) -> Unit)? = null
 ) {
@@ -1463,8 +1500,8 @@ private fun ChartSignalHistoryCard(
                             val levelsSummary = buildString {
                                 append(dateStr)
                                 append(" • Score ${marker.score}/100")
-                                marker.stopLossPrice?.let { append(" • SL $currency${fmt(it)}") }
-                                marker.targetPrice?.let { append(" • TP $currency${fmt(it)}") }
+                                marker.stopLossPrice?.let { append(" • SL $currency${fmt(it, exchange, symbol)}") }
+                                marker.targetPrice?.let { append(" • TP $currency${fmt(it, exchange, symbol)}") }
                             }
                             Text(
                                 text = levelsSummary,
@@ -1474,7 +1511,7 @@ private fun ChartSignalHistoryCard(
                         }
                     }
                     Text(
-                        text = "$currency${fmt(marker.price)}",
+                        text = "$currency${fmt(marker.price, exchange, symbol)}",
                         style = MonoNumericSmall,
                         color = color,
                         fontWeight = FontWeight.Bold
@@ -1504,4 +1541,5 @@ private fun TradeLevelBox(
     }
 }
 
-private fun fmt(v: Double): String = formatAssetNumber(v)
+private fun fmt(v: Double, exchange: String = "", symbol: String = ""): String =
+    formatAssetNumber(v, exchange = exchange, symbol = symbol)

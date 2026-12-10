@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Icon
@@ -48,10 +49,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -85,8 +88,11 @@ import com.example.data.model.ChartTrendDrawing
 import com.example.data.model.OhlcvBar
 import com.example.data.model.OscillatorType
 import com.example.data.model.TechnicalAnalysisResult
+import com.example.data.model.computeCandleCountdown
+import com.example.data.model.detectAssetClass
 import com.example.data.model.formatAssetNumber
 import com.example.data.model.formatAssetPrice
+import com.example.data.model.formatPositionShares
 import com.example.quant.TechnicalIndicatorEngine
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
@@ -316,9 +322,32 @@ fun PriceCandlestickChart(
         label = "live_alpha"
     )
 
+    var currentClockMs by remember(chartKey) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(chartKey) {
+        while (true) {
+            currentClockMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
+    val resolvedAssetClass = remember(technicals.symbol, exchangeHint) {
+        detectAssetClass(technicals.symbol, exchangeHint)
+    }
+    val lastBarTsSec = bars.lastOrNull()?.timestampSec ?: 0L
+    val candleCountdown = if (timeframe != null) {
+        computeCandleCountdown(
+            lastBarTimestampSec = lastBarTsSec,
+            timeframe = timeframe,
+            nowMs = currentClockMs,
+            assetClass = resolvedAssetClass
+        )
+    } else {
+        null
+    }
+
     val density = LocalDensity.current
     val axisLabelPx = with(density) { 10.sp.toPx() }
     val priceTagPx = with(density) { 10.sp.toPx() }
+    val countdownTagPx = with(density) { 9.sp.toPx() }
     val markerTextPx = with(density) { 9.5.sp.toPx() }
     val markerBadgePx = with(density) { 8.5.sp.toPx() }
     val zoneLabelPx = with(density) { 8.5.sp.toPx() }
@@ -360,6 +389,14 @@ fun PriceCandlestickChart(
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ObsidianBg.toArgb()
             textSize = priceTagPx
+            textAlign = Paint.Align.LEFT
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+    }
+    val countdownAxisPaint = remember(countdownTagPx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.White.toArgb()
+            textSize = countdownTagPx
             textAlign = Paint.Align.LEFT
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
@@ -417,6 +454,7 @@ fun PriceCandlestickChart(
         ) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -472,12 +510,47 @@ fun PriceCandlestickChart(
                             color = AiCyan
                         )
                     }
+                    if (candleCountdown != null) {
+                        Surface(
+                            color = if (candleCountdown.isMarketClosed) TerminalSurfaceElevated else AiCyanDim,
+                            border = BorderStroke(
+                                1.dp,
+                                if (candleCountdown.isMarketClosed) TerminalBorder else AiCyan.copy(alpha = 0.45f)
+                            ),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.testTag("candle_countdown_badge")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Schedule,
+                                    contentDescription = "Next candle timer",
+                                    tint = if (candleCountdown.isMarketClosed) TextMuted else AiCyan,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        candleCountdown.isMarketClosed -> "CLOSED"
+                                        compactTerminalMode -> candleCountdown.formattedTimer
+                                        else -> "Next ${candleCountdown.formattedTimer}"
+                                    },
+                                    style = MonoNumericSmall,
+                                    color = if (candleCountdown.isMarketClosed) TextMuted else AiCyan,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
                 Text(
                     text = "${headerDateFormatter.format(Date(activeBar.timestampSec * 1000L))}  O:${formatCompact(activeBar.open, exchangeHint, symHint)} H:${formatCompact(activeBar.high, exchangeHint, symHint)} L:${formatCompact(activeBar.low, exchangeHint, symHint)} C:${formatCompact(activeBar.close, exchangeHint, symHint)}",
                     style = MonoNumericSmall,
                     color = if (activeBar.close >= activeBar.open) BullEmerald else BearCoral,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 if (!compactTerminalMode && activeMarker != null) {
                     val tagTitle = when {
@@ -502,7 +575,7 @@ fun PriceCandlestickChart(
                         onClick = {
                             zoomBarsFloat = (clampedZoomFloat * 0.68f).coerceAtLeast(minZoomBars.toFloat())
                         },
-                        modifier = Modifier.size(36.dp).testTag("chart_zoom_in_button")
+                        modifier = Modifier.size(48.dp).testTag("chart_zoom_in_button")
                     ) {
                         Icon(Icons.Filled.ZoomIn, contentDescription = "Zoom In", tint = TextSecondary, modifier = Modifier.size(18.dp))
                     }
@@ -512,7 +585,7 @@ fun PriceCandlestickChart(
                             val newVis = zoomBarsFloat.roundToInt().coerceIn(minZoomBars, maxZoomBars)
                             scrollFromRightFloat = scrollFromRightFloat.coerceIn(0f, (bars.size - newVis).coerceAtLeast(0).toFloat())
                         },
-                        modifier = Modifier.size(36.dp).testTag("chart_zoom_out_button")
+                        modifier = Modifier.size(48.dp).testTag("chart_zoom_out_button")
                     ) {
                         Icon(Icons.Filled.ZoomOut, contentDescription = "Zoom Out", tint = TextSecondary, modifier = Modifier.size(18.dp))
                     }
@@ -527,7 +600,7 @@ fun PriceCandlestickChart(
                                 }
                                 updateSelection(null)
                             },
-                            modifier = Modifier.size(36.dp).testTag("chart_fit_live_button")
+                            modifier = Modifier.size(48.dp).testTag("chart_fit_live_button")
                         ) {
                             Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Fit Live", tint = AiCyan, modifier = Modifier.size(18.dp))
                         }
@@ -537,7 +610,7 @@ fun PriceCandlestickChart(
                     IconButton(
                         onClick = onManualRefresh,
                         modifier = Modifier
-                            .size(if (compactTerminalMode) 36.dp else 48.dp)
+                            .size(48.dp)
                             .testTag("manual_refresh_chart_button")
                     ) {
                         Icon(
@@ -928,9 +1001,11 @@ fun PriceCandlestickChart(
                 val lastBarForAxis = visibleBars.last()
                 val lastAxisY = yFor(lastBarForAxis.close).coerceIn(topPad, chartBottom)
                 val axisPillH = priceTagPx + 10f
-                val lastAxisPillTop = (lastAxisY - axisPillH / 2f).coerceIn(topPad, chartBottom - axisPillH)
+                val countdownPillH = if (candleCountdown != null) countdownTagPx + 7f else 0f
+                val axisStackH = axisPillH + if (candleCountdown != null) countdownPillH + 1f else 0f
+                val lastAxisPillTop = (lastAxisY - axisPillH / 2f).coerceIn(topPad, (chartBottom - axisStackH).coerceAtLeast(topPad))
                 val occupiedAxisPills = mutableListOf(
-                    (lastAxisPillTop - 2f)..(lastAxisPillTop + axisPillH + 2f)
+                    (lastAxisPillTop - 2f)..(lastAxisPillTop + axisStackH + 2f)
                 )
                 val inlinePillH = zoneLabelPx + 8f
                 val occupiedInlineLeftYs = mutableListOf<ClosedFloatingPointRange<Float>>()
@@ -1892,7 +1967,7 @@ fun PriceCandlestickChart(
                     }
                 }
 
-                // Current/last bar horizontal price line & Y-axis pill tag
+                // Current/last bar horizontal price line & TradingView-style Y-axis price + countdown stack
                 val lastBar = visibleBars.last()
                 val lastY = yFor(lastBar.close).coerceIn(topPad, chartBottom)
                 val lastColor = if (lastBar.close >= lastBar.open) BullEmerald else BearCoral
@@ -1903,12 +1978,13 @@ fun PriceCandlestickChart(
                     strokeWidth = 1.4f,
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f)
                 )
-                val pillH = priceTagPx + 10f
-                val pillTop = (lastY - pillH / 2f).coerceIn(topPad, chartBottom - pillH)
+                val pillH = axisPillH
+                val pillTop = lastAxisPillTop
+                val axisPillW = (w - plotW - 6f).coerceAtLeast(24f)
                 drawRoundRect(
                     color = lastColor,
                     topLeft = Offset(plotW + 4f, pillTop),
-                    size = Size((w - plotW - 6f).coerceAtLeast(24f), pillH),
+                    size = Size(axisPillW, pillH),
                     cornerRadius = CornerRadius(6f, 6f)
                 )
                 drawContext.canvas.nativeCanvas.drawText(
@@ -1917,6 +1993,44 @@ fun PriceCandlestickChart(
                     pillTop + pillH / 2f + priceTagPx * 0.35f,
                     livePricePaint
                 )
+
+                if (candleCountdown != null) {
+                    val cdTop = pillTop + pillH + 1f
+                    val cdText = candleCountdown.formattedTimer
+                    val cdAccent = if (candleCountdown.isMarketClosed) TextMuted else lastColor
+                    drawRoundRect(
+                        color = ObsidianBg.copy(alpha = 0.94f),
+                        topLeft = Offset(plotW + 4f, cdTop),
+                        size = Size(axisPillW, countdownPillH),
+                        cornerRadius = CornerRadius(5f, 5f)
+                    )
+                    drawRoundRect(
+                        color = cdAccent.copy(alpha = if (candleCountdown.isMarketClosed) 0.16f else 0.24f),
+                        topLeft = Offset(plotW + 4f, cdTop),
+                        size = Size(axisPillW, countdownPillH),
+                        cornerRadius = CornerRadius(5f, 5f)
+                    )
+                    drawRoundRect(
+                        color = cdAccent.copy(alpha = 0.80f),
+                        topLeft = Offset(plotW + 4f, cdTop),
+                        size = Size(axisPillW, countdownPillH),
+                        cornerRadius = CornerRadius(5f, 5f),
+                        style = Stroke(width = 1.1f)
+                    )
+                    countdownAxisPaint.textSize = countdownTagPx
+                    val rawTextW = countdownAxisPaint.measureText(cdText)
+                    val maxTextW = (axisPillW - 8f).coerceAtLeast(12f)
+                    if (rawTextW > maxTextW) {
+                        countdownAxisPaint.textSize = (countdownTagPx * (maxTextW / rawTextW)).coerceAtLeast(7f)
+                    }
+                    countdownAxisPaint.color = if (candleCountdown.isMarketClosed) TextSecondary.toArgb() else Color.White.toArgb()
+                    drawContext.canvas.nativeCanvas.drawText(
+                        cdText,
+                        plotW + 8f,
+                        cdTop + countdownPillH / 2f + countdownAxisPaint.textSize * 0.35f,
+                        countdownAxisPaint
+                    )
+                }
 
                 // Live close beacon + Forecast trajectory arrow when pinned at live edge
                 if (panFromRight == 0) {
@@ -2002,11 +2116,12 @@ fun PriceCandlestickChart(
                         end = Offset(boxLeft + boxW, entryY),
                         strokeWidth = 2.2f
                     )
-                    val riskPerSh = abs(pos.entryPrice - pos.stopLossPrice).coerceAtLeast(0.0001)
-                    val rewardPerSh = abs(pos.targetPrice - pos.entryPrice).coerceAtLeast(0.0001)
+                    val floorEps = (pos.entryPrice * 0.0001).coerceAtLeast(1e-9)
+                    val riskPerSh = abs(pos.entryPrice - pos.stopLossPrice).coerceAtLeast(floorEps)
+                    val rewardPerSh = abs(pos.targetPrice - pos.entryPrice).coerceAtLeast(floorEps)
                     val rr = rewardPerSh / riskPerSh
                     val tagDir = if (pos.isLong) "LONG" else "SHORT"
-                    val qtyNote = if (pos.shares > 0) " • ${pos.shares}sh" else ""
+                    val qtyNote = if (pos.shares > 0.0) " • ${formatPositionShares(pos.shares)}sh" else ""
                     drawLevelInlinePill(
                         text = "$tagDir R:R 1:${String.format(Locale.US, "%.2f", rr)}$qtyNote",
                         anchorY = entryY,

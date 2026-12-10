@@ -84,6 +84,7 @@ import com.example.data.model.ChartTrendDrawing
 import com.example.data.model.OscillatorType
 import com.example.data.model.RiskProfile
 import com.example.data.model.WatchlistStock
+import com.example.data.model.computePositionShares
 import com.example.data.model.formatAssetNumber
 import com.example.data.remote.StockIntelligenceBundle
 import com.example.data.remote.currencyFor
@@ -105,7 +106,6 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VwapViolet
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.floor
 
 private val QuickTerminalTickers = listOf(
     "NVDA" to "NASDAQ",
@@ -246,13 +246,13 @@ fun FullScreenTradingViewTerminal(
     var riskPctText by remember(q.symbol, riskProfile.defaultRiskPerTradePct) {
         mutableStateOf(String.format(Locale.US, "%.1f", riskProfile.defaultRiskPerTradePct.coerceIn(0.2, 10.0)))
     }
-    var entryText by remember(q.symbol, tech.currentPrice) {
+    var entryText by remember(q.symbol, q.exchange) {
         mutableStateOf(formatAssetNumber(tech.currentPrice, q.exchange, q.symbol))
     }
-    var stopLossText by remember(q.symbol, tech.stopLossLevel) {
+    var stopLossText by remember(q.symbol, q.exchange) {
         mutableStateOf(formatAssetNumber(tech.stopLossLevel, q.exchange, q.symbol))
     }
-    var targetText by remember(q.symbol, tech.takeProfit1) {
+    var targetText by remember(q.symbol, q.exchange) {
         mutableStateOf(formatAssetNumber(tech.takeProfit1, q.exchange, q.symbol))
     }
 
@@ -281,7 +281,7 @@ fun FullScreenTradingViewTerminal(
             val tp = targetText.toDoubleOrNull()?.coerceAtLeast(1e-7) ?: tech.takeProfit1
             val rps = abs(ent - sl).coerceAtLeast((ent * 0.0001).coerceAtLeast(1e-7))
             val rewPs = abs(tp - ent).coerceAtLeast((ent * 0.0001).coerceAtLeast(1e-7))
-            val sh = floor((cap * (rPct / 100.0)) / rps).toInt().coerceAtLeast(1)
+            val sh = computePositionShares(cap * (rPct / 100.0), rps)
             ChartPositionOverlay(
                 isLong = plannerIsLong,
                 entryPrice = ent,
@@ -1216,6 +1216,7 @@ private fun ProDockTabContent(
                 technicals = tech,
                 defaultCapital = riskProfile.accountCapital,
                 defaultRiskPct = riskProfile.defaultRiskPerTradePct,
+                exchange = q.exchange,
                 onSetPriceAlert = { type, lvl, note -> onQuickCreateAlert(q.symbol, type, lvl, note) },
                 onTrackTrade = { shares, ent, sl, tp, rPct ->
                     onAddTrackedPosition(q.symbol, q.exchange, q.companyName, shares, ent, sl, tp, rPct)
@@ -1228,6 +1229,7 @@ private fun ProDockTabContent(
                 currencySymbol = currency,
                 technicals = tech,
                 prediction = bundle.prediction,
+                exchange = q.exchange,
                 onCreateLevelAlert = { type, lvl, note -> onQuickCreateAlert(q.symbol, type, lvl, note) }
             )
         }
@@ -1240,6 +1242,7 @@ private fun ProDockTabContent(
                 prediction = bundle.prediction,
                 aiForecast = aiForecast,
                 isAiLoading = isAiLoading,
+                exchange = q.exchange,
                 onRunAiVerify = onRunAiVerify
             )
         }
@@ -1249,6 +1252,7 @@ private fun ProDockTabContent(
                 technicals = tech,
                 isIntraday = bundle.timeframe.isIntraday,
                 selectedBarIndex = selectedChartBarIdx,
+                exchange = q.exchange,
                 onJumpToMarkerBar = onJumpToMarkerBar
             )
         }

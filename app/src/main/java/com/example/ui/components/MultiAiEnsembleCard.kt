@@ -63,9 +63,10 @@ import kotlin.math.roundToInt
 fun MultiAiEnsembleCard(
     forecast: AiForecastResult,
     currencySymbol: String,
-    currentPrice: Double
+    currentPrice: Double,
+    exchange: String = ""
 ) {
-    val safePrice = currentPrice.coerceAtLeast(0.01)
+    val safePrice = currentPrice.coerceAtLeast(1e-7)
     val baseDeltaPct = ((forecast.projectedTargetBase - safePrice) / safePrice) * 100.0
     val isBullVerdict = forecast.consensusVerdict.contains("BULLISH") || forecast.projectedTargetBase >= safePrice
     val isBearVerdict = forecast.consensusVerdict.contains("BEARISH")
@@ -166,7 +167,7 @@ fun MultiAiEnsembleCard(
                         Column {
                             Text("UNIFIED BASE TARGET", style = MaterialTheme.typography.labelSmall, color = TextMuted)
                             Text(
-                                text = "$currencySymbol${fmtMoney(forecast.projectedTargetBase)}",
+                                text = "$currencySymbol${fmtMoney(forecast.projectedTargetBase, exchange, forecast.symbol)}",
                                 style = MonoNumericLarge,
                                 color = verdictColor
                             )
@@ -183,14 +184,14 @@ fun MultiAiEnsembleCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ConsensusTile("BEAR CASE", "$currencySymbol${fmtMoney(forecast.projectedTargetLow)}", BearCoral, Modifier.weight(1f))
-                        ConsensusTile("BULL CASE", "$currencySymbol${fmtMoney(forecast.projectedTargetHigh)}", BullEmerald, Modifier.weight(1f))
+                        ConsensusTile("BEAR CASE", "$currencySymbol${fmtMoney(forecast.projectedTargetLow, exchange, forecast.symbol)}", BearCoral, Modifier.weight(1f))
+                        ConsensusTile("BULL CASE", "$currencySymbol${fmtMoney(forecast.projectedTargetHigh, exchange, forecast.symbol)}", BullEmerald, Modifier.weight(1f))
                     }
 
                     if (forecast.conformalLowPrice != null && forecast.conformalHighPrice != null) {
                         ConsensusTile(
                             label = "SPLIT-CONFORMAL 80% INTERVAL",
-                            value = "$currencySymbol${fmtMoney(forecast.conformalLowPrice)} – $currencySymbol${fmtMoney(forecast.conformalHighPrice)}",
+                            value = "$currencySymbol${fmtMoney(forecast.conformalLowPrice, exchange, forecast.symbol)} – $currencySymbol${fmtMoney(forecast.conformalHighPrice, exchange, forecast.symbol)}",
                             color = AiCyan,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -274,7 +275,9 @@ fun MultiAiEnsembleCard(
                         AgentComparisonRow(
                             agent = agent,
                             currencySymbol = currencySymbol,
-                            currentPrice = safePrice
+                            currentPrice = safePrice,
+                            exchange = exchange,
+                            symbol = forecast.symbol
                         )
                     }
                 }
@@ -319,10 +322,11 @@ fun MultiAiEnsembleCard(
 fun CompactMultiAiComparisonStrip(
     forecast: AiForecastResult,
     currencySymbol: String,
-    currentPrice: Double
+    currentPrice: Double,
+    exchange: String = ""
 ) {
     var expanded by remember(forecast.symbol, forecast.generatedAtMs) { mutableStateOf(false) }
-    val safePrice = currentPrice.coerceAtLeast(0.01)
+    val safePrice = currentPrice.coerceAtLeast(1e-7)
     val deltaPct = ((forecast.projectedTargetBase - safePrice) / safePrice) * 100.0
     val isBull = forecast.consensusVerdict.contains("BULLISH") || forecast.projectedTargetBase >= safePrice
     val isBear = forecast.consensusVerdict.contains("BEARISH")
@@ -356,7 +360,7 @@ fun CompactMultiAiComparisonStrip(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${forecast.consensusVerdict.ifBlank { forecast.shortTermBias }} → $currencySymbol${fmtMoney(forecast.projectedTargetBase)} (${String.format(Locale.US, "%+.1f%%", deltaPct)})",
+                    text = "${forecast.consensusVerdict.ifBlank { forecast.shortTermBias }} → $currencySymbol${fmtMoney(forecast.projectedTargetBase, exchange, forecast.symbol)} (${String.format(Locale.US, "%+.1f%%", deltaPct)})",
                     style = MaterialTheme.typography.labelLarge,
                     color = color,
                     fontWeight = FontWeight.Bold
@@ -389,7 +393,7 @@ fun CompactMultiAiComparisonStrip(
 
         if (forecast.conformalLowPrice != null && forecast.conformalHighPrice != null) {
             Text(
-                text = "Conformal 80% Band: $currencySymbol${fmtMoney(forecast.conformalLowPrice)}–$currencySymbol${fmtMoney(forecast.conformalHighPrice)}" +
+                text = "Conformal 80% Band: $currencySymbol${fmtMoney(forecast.conformalLowPrice, exchange, forecast.symbol)}–$currencySymbol${fmtMoney(forecast.conformalHighPrice, exchange, forecast.symbol)}" +
                     (if (forecast.tailRiskCvarNote.isNotBlank()) " • ${forecast.tailRiskCvarNote}" else ""),
                 style = MaterialTheme.typography.labelSmall,
                 color = AiCyan
@@ -405,7 +409,9 @@ fun CompactMultiAiComparisonStrip(
                     AgentComparisonRow(
                         agent = agent,
                         currencySymbol = currencySymbol,
-                        currentPrice = safePrice
+                        currentPrice = safePrice,
+                        exchange = exchange,
+                        symbol = forecast.symbol
                     )
                 }
             }
@@ -476,9 +482,11 @@ private fun VoteSplitBar(
 private fun AgentComparisonRow(
     agent: AiAgentPrediction,
     currencySymbol: String,
-    currentPrice: Double
+    currentPrice: Double,
+    exchange: String = "",
+    symbol: String = ""
 ) {
-    val safePrice = currentPrice.coerceAtLeast(0.01)
+    val safePrice = currentPrice.coerceAtLeast(1e-7)
     val deltaPct = ((agent.targetBase - safePrice) / safePrice) * 100.0
     val voteColor = when (agent.direction) {
         PredictionDirectionVote.BULLISH -> BullEmerald
@@ -537,13 +545,13 @@ private fun AgentComparisonRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Target: $currencySymbol${fmtMoney(agent.targetBase)} (${String.format(Locale.US, "%+.1f%%", deltaPct)})",
+                text = "Target: $currencySymbol${fmtMoney(agent.targetBase, exchange, symbol)} (${String.format(Locale.US, "%+.1f%%", deltaPct)})",
                 style = MonoNumericSmall,
                 color = voteColor,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Range $currencySymbol${fmtMoney(agent.targetLow)}–$currencySymbol${fmtMoney(agent.targetHigh)} • ${agent.confidencePercent}% conf",
+                text = "Range $currencySymbol${fmtMoney(agent.targetLow, exchange, symbol)}–$currencySymbol${fmtMoney(agent.targetHigh, exchange, symbol)} • ${agent.confidencePercent}% conf",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )
@@ -583,4 +591,5 @@ private fun ConsensusTile(
     }
 }
 
-private fun fmtMoney(v: Double): String = formatAssetNumber(v, withThousands = true)
+private fun fmtMoney(v: Double, exchange: String = "", symbol: String = ""): String =
+    formatAssetNumber(v, exchange = exchange, symbol = symbol, withThousands = true)

@@ -26,7 +26,8 @@ object TechnicalIndicatorEngine {
         bars: List<OhlcvBar>,
         tvQuote: TradingViewQuote? = null,
         currencySymbol: String = "$",
-        isIntraday: Boolean = false
+        isIntraday: Boolean = false,
+        exchange: String = ""
     ): TechnicalAnalysisResult {
         require(bars.isNotEmpty()) { "OHLCV bars required for technical analysis" }
 
@@ -77,11 +78,13 @@ object TechnicalIndicatorEngine {
         val bbUpper = bbUpperSeries.lastOrNull { it != null } ?: (currentPrice * 1.04)
         val bbMid = bbMiddleSeries.lastOrNull { it != null } ?: currentPrice
         val bbLower = bbLowerSeries.lastOrNull { it != null } ?: (currentPrice * 0.96)
-        val bbWidth = (bbUpper - bbLower).coerceAtLeast(0.0001)
+        val priceEps = (currentPrice * 1e-6).coerceAtLeast(1e-9)
+        val bbWidth = (bbUpper - bbLower).coerceAtLeast(priceEps)
         val bbPercentB = ((currentPrice - bbLower) / bbWidth).coerceIn(-0.5, 1.5)
 
+        val atrFloor = (currentPrice * if (isIntraday) 0.00025 else 0.0008).coerceAtLeast(1e-8)
         val atr14 = (atrSeries.lastOrNull { it != null } ?: tvQuote?.tvAtr ?: (currentPrice * 0.02))
-            .coerceAtLeast(currentPrice * 0.004)
+            .coerceAtLeast(atrFloor)
         val stochK = stochKSeries.lastOrNull { it != null } ?: 50.0
         val stochD = stochDSeries.lastOrNull { it != null } ?: 50.0
         val adx14 = adxSeries.lastOrNull { it != null } ?: tvQuote?.tvAdx ?: 20.0
@@ -134,10 +137,11 @@ object TechnicalIndicatorEngine {
         val macdBullish = macd > macdSignal && macdHist > 0
         val macdBearish = macd < macdSignal && macdHist < 0
         if (macdBullish) score += 14 else if (macdBearish) score -= 14
+        val resolvedExchange = exchange.ifBlank { tvQuote?.exchange.orEmpty() }
         breakdown.add(
             IndicatorSignalItem(
                 name = "MACD (12,26,9)",
-                valueFormatted = String.format(Locale.US, "%+.2f", macdHist),
+                valueFormatted = "${if (macdHist >= 0) "+" else ""}${formatAssetNumber(macdHist, exchange = resolvedExchange, symbol = symbol)}",
                 stance = when {
                     macdBullish -> "Bullish Crossover"
                     macdBearish -> "Bearish Divergence"
@@ -152,7 +156,7 @@ object TechnicalIndicatorEngine {
         breakdown.add(
             IndicatorSignalItem(
                 name = "Supertrend (10,3)",
-                valueFormatted = "$currencySymbol${String.format(Locale.US, "%.2f", supertrend)}",
+                valueFormatted = "$currencySymbol${formatAssetNumber(supertrend, exchange = resolvedExchange, symbol = symbol)}",
                 stance = if (supertrendBullish) "Bullish Trailing Support" else "Bearish Resistance Cap",
                 bullish = supertrendBullish
             )
@@ -165,7 +169,7 @@ object TechnicalIndicatorEngine {
         breakdown.add(
             IndicatorSignalItem(
                 name = "EMA 21 / 50",
-                valueFormatted = "$currencySymbol${String.format(Locale.US, "%.2f", ema21)} / $currencySymbol${String.format(Locale.US, "%.2f", ema50)}",
+                valueFormatted = "$currencySymbol${formatAssetNumber(ema21, exchange = resolvedExchange, symbol = symbol)} / $currencySymbol${formatAssetNumber(ema50, exchange = resolvedExchange, symbol = symbol)}",
                 stance = when {
                     emaAlignedBull -> "Golden Alignment"
                     emaAlignedBear -> "Death Alignment"
@@ -181,7 +185,7 @@ object TechnicalIndicatorEngine {
         breakdown.add(
             IndicatorSignalItem(
                 name = "VWAP Benchmark",
-                valueFormatted = "$currencySymbol${String.format(Locale.US, "%.2f", vwap)}",
+                valueFormatted = "$currencySymbol${formatAssetNumber(vwap, exchange = resolvedExchange, symbol = symbol)}",
                 stance = if (aboveVwap) "Price Above VWAP" else "Price Below VWAP",
                 bullish = aboveVwap
             )
@@ -303,7 +307,7 @@ object TechnicalIndicatorEngine {
             IndicatorSignalItem(
                 name = "Ichimoku Cloud (PRO)",
                 valueFormatted = if (lastSenA != null && lastSenB != null) {
-                    "$currencySymbol${formatAssetNumber((lastSenA + lastSenB) / 2.0)}"
+                    "$currencySymbol${formatAssetNumber((lastSenA + lastSenB) / 2.0, exchange = resolvedExchange, symbol = symbol)}"
                 } else "Warmup",
                 stance = when {
                     kumoBullish -> "Above Bullish Kumo"
@@ -322,7 +326,7 @@ object TechnicalIndicatorEngine {
             IndicatorSignalItem(
                 name = "TTM Squeeze (PRO)",
                 valueFormatted = lastSqzMom?.let {
-                    "${if (it >= 0) "+" else ""}${formatAssetNumber(it)}"
+                    "${if (it >= 0) "+" else ""}${formatAssetNumber(it, exchange = resolvedExchange, symbol = symbol)}"
                 } ?: "0.00",
                 stance = when {
                     lastSqzOn == true -> "Volatility Squeeze Coiling"
@@ -344,7 +348,7 @@ object TechnicalIndicatorEngine {
         }
 
         // ATR-calibrated Entry Zone, Stop-Loss, and Take-Profit levels
-        val priceFloor = (currentPrice * 0.0001).coerceAtLeast(1e-7)
+        val priceFloor = (currentPrice * 0.0001).coerceAtLeast(1e-9)
         val entryLow = (minOf(currentPrice, ema21) - 0.35 * atr14).coerceAtLeast(priceFloor)
         val entryHigh = currentPrice + 0.15 * atr14
         val atrStop = (currentPrice - 1.8 * atr14).coerceAtLeast(priceFloor)
@@ -355,8 +359,8 @@ object TechnicalIndicatorEngine {
         }
         val tp1 = currentPrice + 2.4 * atr14
         val tp2 = currentPrice + 4.2 * atr14
-        val riskPerShare = (currentPrice - stopLoss).coerceAtLeast(1e-7)
-        val rewardPerShare = (tp1 - currentPrice).coerceAtLeast(1e-7)
+        val riskPerShare = (currentPrice - stopLoss).coerceAtLeast(priceEps)
+        val rewardPerShare = (tp1 - currentPrice).coerceAtLeast(priceEps)
         val rrRatio = rewardPerShare / riskPerShare
 
         val tradeMarkers = detectChartTradeMarkers(
@@ -380,7 +384,9 @@ object TechnicalIndicatorEngine {
             atrSeries = atrSeries,
             squeezeMomentumSeries = squeezeMomSeries,
             squeezeOnSeries = squeezeOnSeries,
-            currencySymbol = currencySymbol
+            currencySymbol = currencySymbol,
+            exchange = resolvedExchange,
+            symbol = symbol
         )
 
         return TechnicalAnalysisResult(
@@ -606,7 +612,8 @@ object TechnicalIndicatorEngine {
                 if (bars[j].high > highest) highest = bars[j].high
                 if (bars[j].low < lowest) lowest = bars[j].low
             }
-            val range = (highest - lowest).coerceAtLeast(0.0001)
+            val rangeFloor = (abs(bars[i].close) * 1e-6).coerceAtLeast(1e-9)
+            val range = (highest - lowest).coerceAtLeast(rangeFloor)
             kSeries[i] = (((bars[i].close - lowest) / range) * 100.0).coerceIn(0.0, 100.0)
         }
 
@@ -795,7 +802,8 @@ object TechnicalIndicatorEngine {
             for (j in (i - period + 1)..i) {
                 devSum += abs(tp[j] - mean)
             }
-            val meanDev = (devSum / period).coerceAtLeast(0.0001)
+            val devFloor = (abs(mean) * 1e-6).coerceAtLeast(1e-9)
+            val meanDev = (devSum / period).coerceAtLeast(devFloor)
             out[i] = (tp[i] - mean) / (0.015 * meanDev)
         }
         return out
@@ -811,7 +819,8 @@ object TechnicalIndicatorEngine {
                 highest = max(highest, bars[j].high)
                 lowest = min(lowest, bars[j].low)
             }
-            val range = (highest - lowest).coerceAtLeast(0.0001)
+            val rangeFloor = (abs(bars[i].close) * 1e-6).coerceAtLeast(1e-9)
+            val range = (highest - lowest).coerceAtLeast(rangeFloor)
             out[i] = (((highest - bars[i].close) / range) * -100.0).coerceIn(-100.0, 0.0)
         }
         return out
@@ -932,10 +941,10 @@ object TechnicalIndicatorEngine {
             val sqzPrev = squeezeMomSeries.getOrNull(i - 1)
             val sqzCur = squeezeMomSeries.getOrNull(i)
             val adxCur = adxSeries.getOrNull(i)
-            val atrLocal = (atrSeries.getOrNull(i) ?: ((bar.high - bar.low).coerceAtLeast(bar.close * 0.015)))
-                .coerceAtLeast(bar.close * 0.004)
+            val atrLocal = (atrSeries.getOrNull(i) ?: ((bar.high - bar.low).coerceAtLeast(bar.close * 0.002)))
+                .coerceAtLeast((bar.close * 0.0003).coerceAtLeast(1e-8))
 
-            val barRange = (bar.high - bar.low).coerceAtLeast(1e-6)
+            val barRange = (bar.high - bar.low).coerceAtLeast((bar.close * 1e-6).coerceAtLeast(1e-9))
             val bodyFrac = abs(bar.close - bar.open) / barRange
             val closeLoc = (bar.close - bar.low) / barRange
 
@@ -1077,7 +1086,7 @@ object TechnicalIndicatorEngine {
                 if (pickBuy) "Bullish Confluence" else "Bearish Confluence"
             }
 
-            val barFloor = (bar.close * 0.0001).coerceAtLeast(1e-7)
+            val barFloor = (bar.close * 0.0001).coerceAtLeast(1e-9)
             val slPrice = if (pickBuy) {
                 val atrSl = (bar.close - 1.8 * atrLocal).coerceAtLeast(barFloor)
                 if (stVal != null && stCur == true && stVal < bar.close && stVal > bar.close * 0.85) {
@@ -1267,7 +1276,8 @@ object TechnicalIndicatorEngine {
         if (bars.size < 6) return emptyList()
         val zones = mutableListOf<SmartMoneyZone>()
         val lastIdx = bars.lastIndex
-        val fallbackAtr = ((bars.maxOf { it.high } - bars.minOf { it.low }) / 20.0).coerceAtLeast(1e-7)
+        val refPrice = bars.last().close.coerceAtLeast(1e-8)
+        val fallbackAtr = ((bars.maxOf { it.high } - bars.minOf { it.low }) / 20.0).coerceAtLeast(refPrice * 1e-5)
 
         // 1. Fair Value Gaps (3-candle institutional imbalances)
         for (i in 2..lastIdx) {
@@ -1343,7 +1353,8 @@ object TechnicalIndicatorEngine {
         if (bars.isEmpty() || binCount <= 0) return null
         val minLow = bars.minOf { it.low }
         val maxHigh = bars.maxOf { it.high }
-        val span = (maxHigh - minLow).coerceAtLeast(0.0001)
+        val spanFloor = (maxHigh * 1e-6).coerceAtLeast(1e-9)
+        val span = (maxHigh - minLow).coerceAtLeast(spanFloor)
         val step = span / binCount
 
         val bullBuckets = DoubleArray(binCount)

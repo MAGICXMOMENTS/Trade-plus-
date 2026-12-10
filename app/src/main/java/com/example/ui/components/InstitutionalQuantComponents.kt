@@ -55,6 +55,8 @@ import kotlin.math.abs
 fun InstitutionalQuantEdgeCard(
     currency: String,
     report: InstitutionalQuantReport,
+    exchange: String = "",
+    symbol: String = "",
     modifier: Modifier = Modifier
 ) {
     val regimeColor = when (report.regime) {
@@ -273,7 +275,7 @@ fun InstitutionalQuantEdgeCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "TP First: ${tb.tpFirstProbPct}% ($currency${fmtQ(tb.takeProfitPrice)})",
+                        text = "TP First: ${tb.tpFirstProbPct}% ($currency${fmtQ(tb.takeProfitPrice, exchange, symbol)})",
                         style = MonoNumericSmall,
                         color = BullEmerald
                     )
@@ -283,7 +285,7 @@ fun InstitutionalQuantEdgeCard(
                         color = RiskAmber
                     )
                     Text(
-                        text = "SL First: ${tb.slFirstProbPct}% ($currency${fmtQ(tb.stopLossPrice)})",
+                        text = "SL First: ${tb.slFirstProbPct}% ($currency${fmtQ(tb.stopLossPrice, exchange, symbol)})",
                         style = MonoNumericSmall,
                         color = BearCoral
                     )
@@ -468,14 +470,8 @@ fun InstitutionalQuantEdgeCard(
                     )
                     if (sp != null) {
                         Text(
-                            text = String.format(
-                                Locale.US,
-                                "Kalman Fair $currency%.2f (z=%+.2f) • Hurst H=%.2f (%s)",
-                                sp.kalmanFairValue,
-                                sp.kalmanZScore,
-                                sp.hurstExponent,
-                                sp.hurstRegimeLabel
-                            ),
+                            text = "Kalman Fair $currency${fmtQ(sp.kalmanFairValue, exchange, symbol)} " +
+                                String.format(Locale.US, "(z=%+.2f) • Hurst H=%.2f (%s)", sp.kalmanZScore, sp.hurstExponent, sp.hurstRegimeLabel),
                             style = MaterialTheme.typography.bodySmall,
                             color = AiCyan
                         )
@@ -522,7 +518,7 @@ fun InstitutionalQuantEdgeCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Conformal 80%: $currency${fmtQ(sc.conformalLowPrice)}–$currency${fmtQ(sc.conformalHighPrice)}",
+                                text = "Conformal 80%: $currency${fmtQ(sc.conformalLowPrice, exchange, symbol)}–$currency${fmtQ(sc.conformalHighPrice, exchange, symbol)}",
                                 style = MonoNumericSmall,
                                 color = BullEmerald,
                                 fontWeight = FontWeight.SemiBold
@@ -541,4 +537,5 @@ fun InstitutionalQuantEdgeCard(
     }
 }
 
-private fun fmtQ(v: Double): String = formatAssetNumber(abs(v))
+private fun fmtQ(v: Double, exchange: String = "", symbol: String = ""): String =
+    formatAssetNumber(abs(v), exchange = exchange, symbol = symbol)

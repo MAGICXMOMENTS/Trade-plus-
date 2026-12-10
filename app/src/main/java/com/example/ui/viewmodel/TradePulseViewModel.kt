@@ -21,6 +21,7 @@ import com.example.data.model.TradingViewQuote
 import com.example.data.model.TriggeredRiskAlert
 import com.example.data.model.UiState
 import com.example.data.model.WatchlistStock
+import com.example.data.model.watchlistSymbolsMatch
 import com.example.data.remote.MarketDataRepository
 import com.example.data.remote.RealtimeMarketStreamService
 import com.example.data.remote.StockIntelligenceBundle
@@ -164,6 +165,9 @@ class TradePulseViewModel(
     private var liveStreamJob: Job? = null
     private var analyticsRecomputeJob: Job? = null
     private var liveStreamDesired = false
+    private var detailChartActive = false
+    private var fullScreenChartActive = false
+    private var activeStreamKey = ""
     private var intradayScanJob: Job? = null
     private var liveScannerJob: Job? = null
     private var liveScannerDesired = false
@@ -377,6 +381,33 @@ class TradePulseViewModel(
         }
     }
 
+    fun setDetailChartActive(active: Boolean) {
+        detailChartActive = active
+        if (active) {
+            startLiveChartStream()
+        } else if (!fullScreenChartActive) {
+            stopLiveChartStream()
+        }
+    }
+
+    fun setFullScreenChartActive(active: Boolean) {
+        fullScreenChartActive = active
+        if (active) {
+            startLiveChartStream()
+        } else if (!detailChartActive) {
+            stopLiveChartStream()
+        }
+    }
+
+    fun onAppResumedForLiveChart() {
+        if (!_isLiveChartEnabled.value || (!detailChartActive && !fullScreenChartActive && !liveStreamDesired)) return
+        val staleMs = System.currentTimeMillis() - _lastChartUpdatedMs.value
+        if (staleMs >= 4_500L) {
+            loadStockIntelligence(_selectedSymbol.value, _selectedExchange.value, _selectedTimeframe.value, forceRefresh = true)
+        }
+        startLiveChartStream(forceRestart = true)
+    }
+
     fun openFullScreenChart(
         symbol: String? = null,
         exchange: String = "",
@@ -385,14 +416,19 @@ class TradePulseViewModel(
         if (!symbol.isNullOrBlank()) {
             selectStock(symbol, exchange, timeframe ?: _selectedTimeframe.value)
         }
+        fullScreenChartActive = true
         _isFullScreenChartOpen.value = true
-        if (_isLiveChartEnabled.value && !liveStreamDesired) {
+        if (_isLiveChartEnabled.value) {
             startLiveChartStream()
         }
     }
 
     fun closeFullScreenChart() {
+        fullScreenChartActive = false
         _isFullScreenChartOpen.value = false
+        if (!detailChartActive) {
+            stopLiveChartStream()
+        }
     }
 
     fun updateChartPrefs(transform: (ChartDisplayPrefs) -> ChartDisplayPrefs) {
@@ -411,121 +447,146 @@ class TradePulseViewModel(
     fun toggleLiveChart() {
         val next = !_isLiveChartEnabled.value
         _isLiveChartEnabled.value = next
-        if (next && liveStreamDesired) {
-            startLiveChartStream()
+        if (next && (liveStreamDesired || detailChartActive || fullScreenChartActive)) {
+            startLiveChartStream(forceRestart = true)
         } else {
             liveStreamJob?.cancel()
+            liveStreamJob = null
+            activeStreamKey = ""
             analyticsRecomputeJob?.cancel()
         }
     }
 
-    fun startLiveChartStream() {
+    fun startLiveChartStream(forceRestart: Boolean = false) {
         liveStreamDesired = true
         if (!_isLiveChartEnabled.value) return
-        liveStreamJob?.cancel()
-        analyticsRecomputeJob?.cancel()
 
         val sym = _selectedSymbol.value
         val ex = _selectedExchange.value
         val tf = _selectedTimeframe.value
         val initialBundle = (_stockIntelligenceState.value as? UiState.Success)?.data
             ?.takeIf { it.quote.symbol.equals(sym, ignoreCase = true) && it.timeframe == tf }
+        val resolvedEx = ex.ifBlank { initialBundle?.quote?.exchange.orEmpty() }
         val tvTicker = initialBundle?.quote?.tvTicker
             ?: _liveQuoteMap.value[sym.uppercase()]?.tvTicker
             ?: ""
+        val desiredStreamKey = "${sym.uppercase()}_${resolvedEx.uppercase()}_${tf.name}_${tvTicker.uppercase()}"
+
+        if (!forceRestart && liveStreamJob?.isActive == true && activeStreamKey == desiredStreamKey) {
+            return
+        }
+
+        liveStreamJob?.cancel()
+        analyticsRecomputeJob?.cancel()
+        activeStreamKey = desiredStreamKey
+
         val baselineQuote = initialBundle?.quote ?: _liveQuoteMap.value[sym.uppercase()]
         val baselinePrice = baselineQuote?.price ?: 0.0
         val baselineChgPct = baselineQuote?.changePct ?: 0.0
-        val baselinePrevClose = if (baselinePrice > 0.0 && (1.0 + baselineChgPct / 100.0) > 0.05) {
+        val initialPrevClose = if (baselinePrice > 0.0 && (1.0 + baselineChgPct / 100.0) > 0.05) {
             baselinePrice / (1.0 + baselineChgPct / 100.0)
         } else 0.0
 
         liveStreamJob = viewModelScope.launch {
+            var resolvedPrevClose = initialPrevClose
             var lastAnalyticsRecomputeMs = System.currentTimeMillis()
-            marketRepo.observeRealtimeTicks(
-                symbol = sym,
-                exchange = ex.ifBlank { initialBundle?.quote?.exchange.orEmpty() },
-                tvTicker = tvTicker,
-                timeframe = tf
-            ).catch { err ->
-                if (err is CancellationException) throw err
-                Log.w(TAG, "Realtime tick stream error for $sym: ${err.message}")
-            }.collect { tick ->
-                if (!isActive || !liveStreamDesired || !_isLiveChartEnabled.value) return@collect
-                if (sym != _selectedSymbol.value || tf != _selectedTimeframe.value) return@collect
-
-                val currentBundle = (_stockIntelligenceState.value as? UiState.Success)?.data ?: return@collect
-                if (!currentBundle.quote.symbol.equals(sym, ignoreCase = true) || currentBundle.timeframe != tf) {
-                    return@collect
-                }
-
-                // Hot path: O(1) candle patch + price update with zero UI thread stall
-                val (patchedBars, barOpened) = RealtimeMarketStreamService.patchBarsWithRealtimeTick(
-                    bars = currentBundle.bars,
-                    tick = tick,
+            while (isActive && liveStreamDesired && _isLiveChartEnabled.value) {
+                marketRepo.observeRealtimeTicks(
+                    symbol = sym,
+                    exchange = resolvedEx,
+                    tvTicker = tvTicker,
                     timeframe = tf
-                )
-                val livePrice = tick.price.takeIf { it.isFinite() && it > 0.0 } ?: currentBundle.quote.price
-                val liveChgPct = tick.changePct ?: if (baselinePrevClose > 0.0) {
-                    ((livePrice - baselinePrevClose) / baselinePrevClose) * 100.0
-                } else {
-                    currentBundle.quote.changePct
-                }
-                val updatedQuote = currentBundle.quote.copy(
-                    price = livePrice,
-                    changePct = liveChgPct,
-                    volume = tick.volume ?: currentBundle.quote.volume,
-                    fetchedAtMs = tick.timestampMs
-                )
-                val patchedBundle = currentBundle.copy(
-                    quote = updatedQuote,
-                    bars = patchedBars,
-                    technicals = currentBundle.technicals.copy(currentPrice = livePrice)
-                )
+                ).catch { err ->
+                    if (err is CancellationException) throw err
+                    Log.w(TAG, "Realtime tick stream error for $sym: ${err.message}")
+                }.collect { tick ->
+                    if (!isActive || !liveStreamDesired || !_isLiveChartEnabled.value) return@collect
+                    if (sym != _selectedSymbol.value || tf != _selectedTimeframe.value) return@collect
 
-                _stockIntelligenceState.value = UiState.Success(patchedBundle)
-                _lastChartUpdatedMs.value = tick.timestampMs
-                _liveQuoteMap.value = _liveQuoteMap.value.toMutableMap().apply {
-                    put(updatedQuote.symbol.uppercase(), updatedQuote)
-                }
+                    val currentBundle = (_stockIntelligenceState.value as? UiState.Success)?.data ?: return@collect
+                    if (!currentBundle.quote.symbol.equals(sym, ignoreCase = true) || currentBundle.timeframe != tf) {
+                        return@collect
+                    }
 
-                // Cold path: throttle heavy quant/ML/RL recalculation cleanly off the tick path
-                val now = System.currentTimeMillis()
-                val shouldRecompute = (barOpened && now - lastAnalyticsRecomputeMs >= 3_000L) ||
-                    (now - lastAnalyticsRecomputeMs >= 15_000L)
-                if (shouldRecompute && analyticsRecomputeJob?.isActive != true) {
-                    lastAnalyticsRecomputeMs = now
-                    val snapshot = patchedBundle
-                    analyticsRecomputeJob = viewModelScope.launch {
-                        try {
-                            val recomputed = marketRepo.recomputeAnalyticsForBars(snapshot)
-                            val latest = (_stockIntelligenceState.value as? UiState.Success)?.data
-                            if (sym == _selectedSymbol.value &&
-                                tf == _selectedTimeframe.value &&
-                                latest != null &&
-                                latest.quote.symbol.equals(sym, ignoreCase = true)
-                            ) {
-                                val preservedBars = if (latest.bars.size >= recomputed.bars.size) latest.bars else recomputed.bars
-                                val latestPrice = latest.quote.price
-                                _stockIntelligenceState.value = UiState.Success(
-                                    recomputed.copy(
-                                        bars = preservedBars,
-                                        quote = recomputed.quote.copy(
-                                            price = latestPrice,
-                                            changePct = latest.quote.changePct,
-                                            volume = latest.quote.volume,
-                                            fetchedAtMs = latest.quote.fetchedAtMs
-                                        ),
-                                        technicals = recomputed.technicals.copy(currentPrice = latestPrice)
-                                    )
-                                )
-                            }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Analytics background recompute skipped: ${e.message}")
+                    if (resolvedPrevClose <= 0.0) {
+                        val qp = currentBundle.quote.price
+                        val qc = currentBundle.quote.changePct
+                        if (qp > 0.0 && (1.0 + qc / 100.0) > 0.05) {
+                            resolvedPrevClose = qp / (1.0 + qc / 100.0)
                         }
                     }
+
+                    // Hot path: O(1) candle patch + price update with zero UI thread stall
+                    val (patchedBars, barOpened) = RealtimeMarketStreamService.patchBarsWithRealtimeTick(
+                        bars = currentBundle.bars,
+                        tick = tick,
+                        timeframe = tf
+                    )
+                    val livePrice = tick.price.takeIf { it.isFinite() && it > 0.0 } ?: currentBundle.quote.price
+                    val liveChgPct = tick.changePct ?: if (resolvedPrevClose > 0.0) {
+                        ((livePrice - resolvedPrevClose) / resolvedPrevClose) * 100.0
+                    } else {
+                        currentBundle.quote.changePct
+                    }
+                    val updatedQuote = currentBundle.quote.copy(
+                        price = livePrice,
+                        changePct = liveChgPct,
+                        volume = tick.volume ?: currentBundle.quote.volume,
+                        fetchedAtMs = tick.timestampMs
+                    )
+                    val patchedBundle = currentBundle.copy(
+                        quote = updatedQuote,
+                        bars = patchedBars,
+                        technicals = currentBundle.technicals.copy(currentPrice = livePrice)
+                    )
+
+                    _stockIntelligenceState.value = UiState.Success(patchedBundle)
+                    _lastChartUpdatedMs.value = tick.timestampMs
+                    _liveQuoteMap.value = _liveQuoteMap.value.toMutableMap().apply {
+                        put(updatedQuote.symbol.uppercase(), updatedQuote)
+                    }
+
+                    // Cold path: throttle heavy quant/ML/RL recalculation cleanly off the tick path
+                    val now = System.currentTimeMillis()
+                    val shouldRecompute = (barOpened && now - lastAnalyticsRecomputeMs >= 3_000L) ||
+                        (now - lastAnalyticsRecomputeMs >= 15_000L)
+                    if (shouldRecompute && analyticsRecomputeJob?.isActive != true) {
+                        lastAnalyticsRecomputeMs = now
+                        val snapshot = patchedBundle
+                        analyticsRecomputeJob = viewModelScope.launch {
+                            try {
+                                val recomputed = marketRepo.recomputeAnalyticsForBars(snapshot)
+                                val latest = (_stockIntelligenceState.value as? UiState.Success)?.data
+                                if (sym == _selectedSymbol.value &&
+                                    tf == _selectedTimeframe.value &&
+                                    latest != null &&
+                                    latest.quote.symbol.equals(sym, ignoreCase = true)
+                                ) {
+                                    val preservedBars = if (latest.bars.size >= recomputed.bars.size) latest.bars else recomputed.bars
+                                    val latestPrice = latest.quote.price
+                                    _stockIntelligenceState.value = UiState.Success(
+                                        recomputed.copy(
+                                            bars = preservedBars,
+                                            quote = recomputed.quote.copy(
+                                                price = latestPrice,
+                                                changePct = latest.quote.changePct,
+                                                volume = latest.quote.volume,
+                                                fetchedAtMs = latest.quote.fetchedAtMs
+                                            ),
+                                            technicals = recomputed.technicals.copy(currentPrice = latestPrice)
+                                        )
+                                    )
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Log.w(TAG, "Analytics background recompute skipped: ${e.message}")
+                            }
+                        }
+                    }
+                }
+                if (isActive && liveStreamDesired && _isLiveChartEnabled.value) {
+                    delay(1_200L)
                 }
             }
         }
@@ -533,6 +594,7 @@ class TradePulseViewModel(
 
     fun stopLiveChartStream() {
         liveStreamDesired = false
+        activeStreamKey = ""
         liveStreamJob?.cancel()
         liveStreamJob = null
         analyticsRecomputeJob?.cancel()
@@ -552,15 +614,42 @@ class TradePulseViewModel(
                 _stockIntelligenceState.value = UiState.Loading
             }
             _isChartLoading.value = true
+            val fetchStartedMs = System.currentTimeMillis()
             try {
                 val bundle = marketRepo.loadStockIntelligence(symbol, exchange, timeframe, forceRefresh)
                 if (_selectedExchange.value.isBlank() && bundle.quote.exchange.isNotBlank()) {
                     _selectedExchange.value = bundle.quote.exchange
                 }
-                _stockIntelligenceState.value = UiState.Success(bundle)
+                val existingLive = (_stockIntelligenceState.value as? UiState.Success)?.data
+                val mergedBundle = if (
+                    existingLive != null &&
+                    !forceRefresh &&
+                    existingLive.quote.symbol.equals(bundle.quote.symbol, ignoreCase = true) &&
+                    existingLive.timeframe == bundle.timeframe &&
+                    existingLive.quote.fetchedAtMs > fetchStartedMs &&
+                    (existingLive.bars.lastOrNull()?.timestampSec ?: 0L) >= (bundle.bars.lastOrNull()?.timestampSec ?: 0L)
+                ) {
+                    bundle.copy(
+                        quote = bundle.quote.copy(
+                            price = existingLive.quote.price,
+                            fetchedAtMs = existingLive.quote.fetchedAtMs
+                        ),
+                        bars = if (existingLive.bars.size >= bundle.bars.size) existingLive.bars else bundle.bars,
+                        technicals = bundle.technicals.copy(currentPrice = existingLive.quote.price)
+                    )
+                } else {
+                    bundle
+                }
+                _stockIntelligenceState.value = UiState.Success(mergedBundle)
                 _lastChartUpdatedMs.value = System.currentTimeMillis()
                 _liveQuoteMap.value = _liveQuoteMap.value.toMutableMap().apply {
-                    put(bundle.quote.symbol.uppercase(), bundle.quote)
+                    put(mergedBundle.quote.symbol.uppercase(), mergedBundle.quote)
+                }
+                if (liveStreamDesired && _isLiveChartEnabled.value &&
+                    symbol.equals(_selectedSymbol.value, ignoreCase = true) &&
+                    timeframe == _selectedTimeframe.value
+                ) {
+                    startLiveChartStream()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -719,16 +808,18 @@ class TradePulseViewModel(
     fun toggleWatchlist(symbol: String, exchange: String, companyName: String, sector: String) {
         viewModelScope.launch {
             val currentList = (watchlistState.value as? UiState.Success)?.data.orEmpty()
-            val exists = currentList.any { it.symbol.equals(symbol, ignoreCase = true) }
-            val res = if (exists) {
-                portfolioRepo.removeFromWatchlist(currentUserId, symbol)
+            val matched = currentList.firstOrNull {
+                watchlistSymbolsMatch(it.symbol, it.exchange, symbol, exchange)
+            }
+            val res = if (matched != null) {
+                portfolioRepo.removeFromWatchlist(currentUserId, matched.symbol)
             } else {
                 portfolioRepo.addToWatchlist(currentUserId, symbol, exchange, companyName, sector)
             }
             _feedbackMessage.value = res.fold(
                 onSuccess = {
                     refreshMarketData()
-                    if (exists) "Removed $symbol from watchlist" else "Added $symbol to watchlist"
+                    if (matched != null) "Removed ${matched.symbol} from watchlist" else "Added $symbol to watchlist"
                 },
                 onFailure = { it.localizedMessage ?: "Watchlist update failed" }
             )

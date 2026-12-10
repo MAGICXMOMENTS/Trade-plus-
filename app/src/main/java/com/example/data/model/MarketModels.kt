@@ -2,6 +2,7 @@ package com.example.data.model
 
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.floor
 
 enum class AssetClass(val label: String, val shortBadge: String) {
     STOCKS("Stocks", "STOCK"),
@@ -120,6 +121,26 @@ fun isIndianSymbol(exchange: String, symbol: String = ""): Boolean {
         sym == "NIFTY" || sym == "BANKNIFTY" || sym == "SENSEX" || sym == "INDIAVIX"
 }
 
+fun normalizeBaseTicker(symbol: String): String =
+    symbol.trim().uppercase().substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
+
+fun watchlistSymbolsMatch(
+    symA: String,
+    exA: String,
+    symB: String,
+    exB: String
+): Boolean {
+    val cleanA = symA.trim().uppercase().substringAfter(':')
+    val cleanB = symB.trim().uppercase().substringAfter(':')
+    if (cleanA.isBlank() || cleanB.isBlank()) return false
+    val normExA = exA.trim().uppercase()
+    val normExB = exB.trim().uppercase()
+    val sameOrCompatibleExchange = normExA.isBlank() || normExB.isBlank() || normExA == normExB ||
+        (isIndianSymbol(normExA, cleanA) && isIndianSymbol(normExB, cleanB))
+    if (!sameOrCompatibleExchange) return false
+    return cleanA == cleanB || normalizeBaseTicker(cleanA) == normalizeBaseTicker(cleanB)
+}
+
 fun resolveCurrencySymbol(
     exchange: String,
     symbol: String = "",
@@ -190,6 +211,30 @@ fun formatAssetPrice(
     isAxis: Boolean = false,
     withThousands: Boolean = false
 ): String = "$currencySymbol${formatAssetNumber(value, exchange, symbol, isAxis, withThousands)}"
+
+fun computePositionShares(maxRiskCash: Double, riskPerShare: Double): Double {
+    if (!maxRiskCash.isFinite() || !riskPerShare.isFinite() || maxRiskCash <= 0.0 || riskPerShare <= 0.0) {
+        return 0.0
+    }
+    val raw = maxRiskCash / riskPerShare
+    if (!raw.isFinite() || raw <= 0.0) return 0.0
+    return if (raw >= 1.0) {
+        floor(raw)
+    } else {
+        (floor(raw * 10_000.0) / 10_000.0).coerceAtLeast(0.0001)
+    }
+}
+
+fun formatPositionShares(shares: Double): String {
+    if (!shares.isFinite() || shares <= 0.0) return "0"
+    val roundedInt = kotlin.math.round(shares)
+    if (abs(shares - roundedInt) < 1e-6) {
+        return String.format(Locale.US, "%.0f", roundedInt)
+    }
+    return String.format(Locale.US, "%.4f", shares)
+        .trimEnd('0')
+        .trimEnd('.')
+}
 
 fun toCanonicalTvTicker(
     symbol: String,
@@ -418,6 +463,88 @@ enum class ChartTimeframe(
     }
 }
 
+data class CandleCountdownState(
+    val remainingSec: Long,
+    val bucketSec: Long,
+    val formattedTimer: String,
+    val isMarketClosed: Boolean,
+    val progressFraction: Float
+)
+
+fun candleDurationSeconds(tf: ChartTimeframe): Long = when (tf) {
+    ChartTimeframe.MIN1 -> 60L
+    ChartTimeframe.MIN5, ChartTimeframe.D1 -> 300L
+    ChartTimeframe.MIN15 -> 900L
+    ChartTimeframe.MIN30, ChartTimeframe.W1 -> 1_800L
+    ChartTimeframe.H1 -> 3_600L
+    ChartTimeframe.H4 -> 14_400L
+    ChartTimeframe.M1, ChartTimeframe.M3, ChartTimeframe.M6, ChartTimeframe.YTD, ChartTimeframe.Y1 -> 86_400L
+    ChartTimeframe.Y5 -> 604_800L
+    ChartTimeframe.MAX -> 2_592_000L
+}
+
+fun formatCandleCountdown(remainingSec: Long): String {
+    val safe = remainingSec.coerceAtLeast(0L)
+    if (safe >= 86_400L) {
+        val days = safe / 86_400L
+        val hours = (safe % 86_400L) / 3_600L
+        return String.format(Locale.US, "%dd %02dh", days, hours)
+    }
+    if (safe >= 3_600L) {
+        val h = safe / 3_600L
+        val m = (safe % 3_600L) / 60L
+        val s = safe % 60L
+        return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    }
+    val m = safe / 60L
+    val s = safe % 60L
+    return String.format(Locale.US, "%02d:%02d", m, s)
+}
+
+fun computeCandleCountdown(
+    lastBarTimestampSec: Long,
+    timeframe: ChartTimeframe,
+    nowMs: Long = System.currentTimeMillis(),
+    assetClass: AssetClass = AssetClass.STOCKS
+): CandleCountdownState {
+    val bucketSec = candleDurationSeconds(timeframe).coerceAtLeast(60L)
+    val nowSec = nowMs / 1000L
+    val anchorSec = if (lastBarTimestampSec > 0L) lastBarTimestampSec else (nowSec / bucketSec) * bucketSec
+    val elapsedSinceOpen = (nowSec - anchorSec).coerceAtLeast(0L)
+
+    val closedThresholdSec = when {
+        assetClass == AssetClass.CRYPTO -> Long.MAX_VALUE
+        timeframe.isIntraday -> maxOf(bucketSec * 12L, 3_600L)
+        timeframe == ChartTimeframe.Y5 || timeframe == ChartTimeframe.MAX -> maxOf(bucketSec + 172_800L, 172_800L)
+        else -> bucketSec + 14_400L
+    }
+
+    if (elapsedSinceOpen > closedThresholdSec) {
+        return CandleCountdownState(
+            remainingSec = 0L,
+            bucketSec = bucketSec,
+            formattedTimer = "CLOSED",
+            isMarketClosed = true,
+            progressFraction = 1f
+        )
+    }
+
+    val rem = if (elapsedSinceOpen < bucketSec) {
+        bucketSec - elapsedSinceOpen
+    } else {
+        val mod = elapsedSinceOpen % bucketSec
+        if (mod == 0L) bucketSec else bucketSec - mod
+    }
+    val progress = ((bucketSec - rem).toFloat() / bucketSec.toFloat()).coerceIn(0f, 1f)
+    return CandleCountdownState(
+        remainingSec = rem,
+        bucketSec = bucketSec,
+        formattedTimer = formatCandleCountdown(rem),
+        isMarketClosed = false,
+        progressFraction = progress
+    )
+}
+
 enum class SignalTier(val label: String) {
     STRONG_BUY("STRONG BUY"),
     BUY("BUY"),
@@ -524,7 +651,7 @@ data class ChartPositionOverlay(
     val entryPrice: Double,
     val stopLossPrice: Double,
     val targetPrice: Double,
-    val shares: Int = 0,
+    val shares: Double = 0.0,
     val riskCash: Double = 0.0,
     val rewardCash: Double = 0.0
 )

@@ -120,13 +120,15 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
         val encoded = URLEncoder.encode(yahooSymbol, "UTF-8")
         val range = rangeOverride ?: timeframe.yahooRange
         val interval = intervalOverride ?: timeframe.yahooInterval
-        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$encoded?range=$range&interval=$interval&includePrePost=true"
+        val cacheBust = if (timeframe.isIntraday) "&_=${System.currentTimeMillis() / 1000L}" else ""
+        val url = "https://query1.finance.yahoo.com/v8/finance/chart/$encoded?range=$range&interval=$interval&includePrePost=true$cacheBust"
 
         val request = Request.Builder()
             .url(url)
             .get()
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
             .build()
 
         return client.newCall(request).execute().use { response ->

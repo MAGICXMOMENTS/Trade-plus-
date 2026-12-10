@@ -23,7 +23,7 @@ import kotlin.math.tanh
 object AdvancedQuantSignalsEngine {
 
     fun computeSignalProcessing(bars: List<OhlcvBar>, atr: Double): SignalProcessingProfile {
-        val closes = bars.map { it.close.coerceAtLeast(1e-4) }
+        val closes = bars.map { it.close.coerceAtLeast(1e-9) }
         val logReturns = (1 until closes.size).map { ln(closes[it] / closes[it - 1]) }
 
         // 1. 1D State-Space Kalman Fair-Value Filter
@@ -83,9 +83,10 @@ object AdvancedQuantSignalsEngine {
         historicalResidualRatios: List<Double>,
         atr: Double
     ): StochasticAndCausalProfile {
-        val closes = bars.map { it.close.coerceAtLeast(1e-4) }
+        val closes = bars.map { it.close.coerceAtLeast(1e-9) }
         val logReturns = (1 until closes.size).map { ln(closes[it] / closes[it - 1]) }
         val lastPrice = closes.last()
+        val periodsPerYear = estimatePeriodsPerYear(bars)
 
         // 1. GARCH(1,1) conditional variance recursion (alpha=0.10, beta=0.85)
         val meanRet = if (logReturns.isNotEmpty()) logReturns.average() else 0.0
@@ -94,16 +95,16 @@ object AdvancedQuantSignalsEngine {
         } else 0.00025
         val alpha = 0.10
         val beta = 0.85
-        val omega = (1.0 - alpha - beta) * uncondVar.coerceAtLeast(1e-7)
-        var condVar = uncondVar.coerceAtLeast(1e-7)
+        val omega = (1.0 - alpha - beta) * uncondVar.coerceAtLeast(1e-10)
+        var condVar = uncondVar.coerceAtLeast(1e-10)
         for (r in logReturns) {
             val eps = r - meanRet
             condVar = omega + alpha * eps * eps + beta * condVar
         }
-        val garchDailyVol = sqrt(condVar.coerceAtLeast(1e-8))
-        val trailingVol = sqrt(uncondVar.coerceAtLeast(1e-8))
+        val garchDailyVol = sqrt(condVar.coerceAtLeast(1e-10))
+        val trailingVol = sqrt(uncondVar.coerceAtLeast(1e-10))
         val volExpRatio = (garchDailyVol / trailingVol).coerceIn(0.4, 3.2)
-        val garchAnnVolPct = (garchDailyVol * sqrt(252.0) * 100.0).coerceIn(4.0, 220.0)
+        val garchAnnVolPct = (garchDailyVol * sqrt(periodsPerYear) * 100.0).coerceIn(4.0, 220.0)
 
         // 2. Merton Jump-Diffusion discontinuity ratio (>2.5 sigma jumps)
         val jumpCount = logReturns.takeLast(45).count { abs(it - meanRet) >= 2.35 * trailingVol }
@@ -130,20 +131,24 @@ object AdvancedQuantSignalsEngine {
             computeWasserstein1Normalized(recent, prior, trailingVol)
         } else 0.22
 
-        // 5. Granger Lag-1 Causal Lead Score & Cointegration Spread Z vs Benchmark
+        // 5. Granger Lag-1 Causal Lead Score & Cointegration Spread Z vs Timestamp-Aligned Benchmark
         var grangerScore = 0
         var cointZ = 0.0
         val benchBars = benchmark?.benchmarkBars.orEmpty()
-        if (benchBars.size >= 25 && bars.size >= 25) {
-            val common = min(45, min(bars.size, benchBars.size)) - 1
-            val aSlice = bars.takeLast(common + 1)
-            val mSlice = benchBars.takeLast(common + 1)
-            val aRet = (1..common).map { ln(aSlice[it].close.coerceAtLeast(1e-4) / aSlice[it - 1].close.coerceAtLeast(1e-4)) }
-            val mRet = (1..common).map { ln(mSlice[it].close.coerceAtLeast(1e-4) / mSlice[it - 1].close.coerceAtLeast(1e-4)) }
+        val alignedPairs = alignBarsByTimestamp(bars, benchBars, maxPairs = 60)
+        if (alignedPairs.size >= 14) {
+            val aRet = (1 until alignedPairs.size).map {
+                ln(alignedPairs[it].first.close.coerceAtLeast(1e-9) / alignedPairs[it - 1].first.close.coerceAtLeast(1e-9))
+            }
+            val mRet = (1 until alignedPairs.size).map {
+                ln(alignedPairs[it].second.close.coerceAtLeast(1e-9) / alignedPairs[it - 1].second.close.coerceAtLeast(1e-9))
+            }
             grangerScore = computeGrangerLeadScore(target = aRet, driver = mRet)
 
             // Log price ratio cointegration Z-score
-            val ratios = (0..common).map { ln(aSlice[it].close.coerceAtLeast(1e-4) / mSlice[it].close.coerceAtLeast(1e-4)) }
+            val ratios = alignedPairs.map {
+                ln(it.first.close.coerceAtLeast(1e-9) / it.second.close.coerceAtLeast(1e-9))
+            }
             val mr = ratios.average()
             val sr = sqrt(ratios.sumOf { (it - mr) * (it - mr) } / ratios.size).coerceAtLeast(1e-5)
             cointZ = ((ratios.last() - mr) / sr).coerceIn(-4.0, 4.0)
@@ -357,8 +362,9 @@ object AdvancedQuantSignalsEngine {
                 bestPhase = kotlin.math.atan2(im, re) + w * (n - 1)
             }
         }
-        val slopeSign = cos(bestPhase) // derivative phase proxy
-        val levelSign = sin(bestPhase)
+        // Real cosine wave x(t) = A*cos(w*t + phi) -> level = cos(theta), slope = d/dt = -sin(theta)
+        val levelSign = cos(bestPhase)
+        val slopeSign = -sin(bestPhase)
         val phaseLabel = when {
             levelSign <= -0.3 && slopeSign > 0.0 -> "Cycle Trough Rising"
             levelSign > 0.3 && slopeSign > 0.0 -> "Upcycle Expansion"
@@ -382,31 +388,62 @@ object AdvancedQuantSignalsEngine {
 
     private fun computeGrangerLeadScore(target: List<Double>, driver: List<Double>): Int {
         val n = min(target.size, driver.size)
-        if (n < 12) return 0
-        // Compare lag-1 AR(1) residual MSE vs ARX(1,1) including lagged benchmark driver
-        var mseRestricted = 0.0
-        var mseFull = 0.0
+        if (n < 14) return 0
+        // Fit genuine mean-centered OLS AR(1) vs ARX(1,1) including lagged benchmark driver
         val count = n - 1
-        // Simple OLS weights for AR(1) and benchmark-lag term via correlation
         val y = (1 until n).map { target[it] }
-        val yLag = (0 until n - 1).map { target[it] }
-        val xLag = (0 until n - 1).map { driver[it] }
+        val yLag = (0 until count).map { target[it] }
+        val xLag = (0 until count).map { driver[it] }
         val my = y.average()
-        val mx = xLag.average()
-        var num = 0.0
-        var denX = 0.0
-        for (i in y.indices) {
-            num += (xLag[i] - mx) * (y[i] - my)
-            denX += (xLag[i] - mx) * (xLag[i] - mx)
+        val myLag = yLag.average()
+        val mxLag = xLag.average()
+
+        var syyLag = 0.0
+        var sLagY = 0.0
+        var sxxLag = 0.0
+        var sLagX = 0.0
+        var sxyCross = 0.0
+        for (i in 0 until count) {
+            val dy = y[i] - my
+            val dyl = yLag[i] - myLag
+            val dxl = xLag[i] - mxLag
+            syyLag += dyl * dyl
+            sLagY += dyl * dy
+            sxxLag += dxl * dxl
+            sLagX += dxl * dy
+            sxyCross += dyl * dxl
         }
-        val betaX = if (denX > 1e-9) (num / denX).coerceIn(-1.5, 1.5) else 0.0
-        for (i in y.indices) {
-            val rRes = y[i] - (my + 0.12 * yLag[i])
-            val rFull = y[i] - (my + 0.10 * yLag[i] + betaX * (xLag[i] - mx))
+
+        val alphaRestricted = if (syyLag > 1e-12) (sLagY / syyLag).coerceIn(-0.95, 0.95) else 0.0
+        var mseRestricted = 0.0
+        for (i in 0 until count) {
+            val rRes = (y[i] - my) - alphaRestricted * (yLag[i] - myLag)
             mseRestricted += rRes * rRes
+        }
+
+        // Solve 2x2 normal equations for [betaY, betaX] with slight Tikhonov regularization
+        val a00 = syyLag + 1e-9
+        val a11 = sxxLag + 1e-9
+        val a01 = sxyCross
+        val det = a00 * a11 - a01 * a01
+        val (betaY, betaX) = if (abs(det) > 1e-14) {
+            val bY = ((a11 * sLagY - a01 * sLagX) / det).coerceIn(-0.95, 0.95)
+            val bX = ((a00 * sLagX - a01 * sLagY) / det).coerceIn(-1.5, 1.5)
+            bY to bX
+        } else {
+            alphaRestricted to 0.0
+        }
+
+        var mseFull = 0.0
+        for (i in 0 until count) {
+            val rFull = (y[i] - my) - betaY * (yLag[i] - myLag) - betaX * (xLag[i] - mxLag)
             mseFull += rFull * rFull
         }
-        val improvement = ((mseRestricted - mseFull) / mseRestricted.coerceAtLeast(1e-9)).coerceIn(0.0, 0.65)
+
+        // Degrees-of-freedom adjusted reduction (penalizes spurious 1 extra parameter noise)
+        val rawGain = (mseRestricted - mseFull) / mseRestricted.coerceAtLeast(1e-12)
+        val dfAdj = if (count > 4) rawGain - (1.0 / (count - 3).toDouble()) else rawGain
+        val improvement = dfAdj.coerceIn(0.0, 0.65)
         return (improvement * 180.0).roundToInt().coerceIn(0, 99)
     }
 
@@ -424,9 +461,11 @@ object AdvancedQuantSignalsEngine {
         for (p in 0 until numPaths) {
             var cumLogRet = 0.0
             for (step in 0 until horizon) {
-                // Deterministic Box-Muller via Halton-style quasi-random sequence
-                val u1 = (((p * 37 + step * 17 + 1) % 997) + 0.5) / 998.0
-                val u2 = (((p * 53 + step * 29 + 3) % 991) + 0.5) / 992.0
+                // Quasi-random Halton radical inverse (base 2 & base 3) with per-step Weyl shift
+                val h1 = halton(p + 1 + step * 7, 2)
+                val h2 = halton(p + 1 + step * 11, 3)
+                val u1 = ((h1 + step * 0.61803398875) % 1.0).coerceIn(1e-4, 0.9999)
+                val u2 = ((h2 + step * 0.38196601125) % 1.0).coerceIn(1e-4, 0.9999)
                 val z = sqrt(-2.0 * ln(u1)) * cos(2.0 * PI * u2)
                 var stepRet = driftPerStep + dailyVol * z
                 if (u2 < jumpProbPerBar) {
@@ -442,6 +481,65 @@ object AdvancedQuantSignalsEngine {
         val var95 = abs(terminalReturns[tailCount - 1]).coerceIn(0.5, 45.0)
         val cvar95 = abs((0 until tailCount).map { terminalReturns[it] }.average()).coerceIn(var95, 55.0)
         return var95 to cvar95
+    }
+
+    private fun halton(index: Int, base: Int): Double {
+        var i = index
+        var f = 1.0 / base
+        var r = 0.0
+        while (i > 0) {
+            r += f * (i % base)
+            i /= base
+            f /= base
+        }
+        return r
+    }
+
+    private fun estimatePeriodsPerYear(bars: List<OhlcvBar>): Double {
+        if (bars.size < 4) return 252.0
+        val diffs = (1 until bars.size).map { bars[it].timestampSec - bars[it - 1].timestampSec }.filter { it > 0L }.sorted()
+        if (diffs.isEmpty()) return 252.0
+        val dt = diffs[diffs.size / 2]
+        return when {
+            dt < 43_200L -> (252.0 * (23_400.0 / dt.toDouble())).coerceIn(252.0, 252.0 * 78.0)
+            dt <= 172_800L -> 252.0
+            dt <= 900_000L -> 52.0
+            else -> 12.0
+        }
+    }
+
+    internal fun alignBarsByTimestamp(
+        assetBars: List<OhlcvBar>,
+        benchBars: List<OhlcvBar>,
+        maxPairs: Int = 60
+    ): List<Pair<OhlcvBar, OhlcvBar>> {
+        if (assetBars.size < 10 || benchBars.size < 10) return emptyList()
+        val dtA = (1 until assetBars.size).map { assetBars[it].timestampSec - assetBars[it - 1].timestampSec }
+            .filter { it > 0L }.sorted().let { if (it.isEmpty()) 86_400L else it[it.size / 2] }
+        val dtB = (1 until benchBars.size).map { benchBars[it].timestampSec - benchBars[it - 1].timestampSec }
+            .filter { it > 0L }.sorted().let { if (it.isEmpty()) 86_400L else it[it.size / 2] }
+        val maxDt = max(dtA, dtB).coerceAtLeast(60L)
+        val toleranceSec = (maxDt * 1.1).toLong().coerceAtLeast(3_600L)
+
+        // Two-pointer sweep matching each benchmark bar with the closest asset bar within tolerance
+        val matched = ArrayList<Pair<OhlcvBar, OhlcvBar>>(min(assetBars.size, benchBars.size))
+        var j = 0
+        for (a in assetBars) {
+            while (j + 1 < benchBars.size &&
+                abs(benchBars[j + 1].timestampSec - a.timestampSec) <= abs(benchBars[j].timestampSec - a.timestampSec)
+            ) {
+                j++
+            }
+            if (abs(benchBars[j].timestampSec - a.timestampSec) <= toleranceSec) {
+                if (matched.isEmpty() || matched.last().second.timestampSec != benchBars[j].timestampSec || dtA >= dtB) {
+                    matched.add(a to benchBars[j])
+                } else {
+                    // When asset is finer than benchmark inside same coarse bucket, update to latest bar in bucket
+                    matched[matched.lastIndex] = a to benchBars[j]
+                }
+            }
+        }
+        return matched.takeLast(maxPairs)
     }
 
     private fun solveSmallLinear(aIn: Array<DoubleArray>, bIn: DoubleArray): DoubleArray {

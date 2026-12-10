@@ -352,9 +352,10 @@ class MarketDataRepository {
                 }.getOrDefault(emptyList())
             }
 
+            val benchmarkTf = resolveBenchmarkTimeframe(timeframe)
             val benchmarkDef = async {
                 withTimeoutOrNull(1_100L) {
-                    runCatching { fetchBenchmarkSnapshot(initialClass, initialEx, cleanSymbol) }.getOrNull()
+                    runCatching { fetchBenchmarkSnapshot(initialClass, initialEx, cleanSymbol, benchmarkTf) }.getOrNull()
                 }
             }
 
@@ -435,14 +436,17 @@ class MarketDataRepository {
             bars = bundle.bars,
             tvQuote = q,
             currencySymbol = curr,
-            isIntraday = bundle.timeframe.isIntraday
+            isIntraday = bundle.timeframe.isIntraday,
+            exchange = q.exchange
         )
         val rl = RlTradingAgent.evaluatePolicy(
             symbol = q.symbol,
             bars = bundle.bars,
             analysis = tech
         )
-        val benchmark = runCatching { fetchBenchmarkSnapshot(q.assetClass, q.exchange, q.symbol) }.getOrNull()
+        val benchmark = runCatching {
+            fetchBenchmarkSnapshot(q.assetClass, q.exchange, q.symbol, resolveBenchmarkTimeframe(bundle.timeframe))
+        }.getOrNull()
         val pred = PredictionEngine.predict(
             symbol = q.symbol,
             bars = bundle.bars,
@@ -527,13 +531,15 @@ class MarketDataRepository {
         timeframe: ChartTimeframe,
         precomputedBenchmark: BenchmarkSnapshot? = null
     ): StockIntelligenceBundle {
-        val curr = currencyFor(tvQuote.exchange.ifBlank { targetEx }, cleanSymbol)
+        val resolvedEx = tvQuote.exchange.ifBlank { targetEx }
+        val curr = currencyFor(resolvedEx, cleanSymbol)
         val chartTechnicals = TechnicalIndicatorEngine.analyze(
             symbol = cleanSymbol,
             bars = chartBars,
             tvQuote = tvQuote,
             currencySymbol = curr,
-            isIntraday = timeframe.isIntraday
+            isIntraday = timeframe.isIntraday,
+            exchange = resolvedEx
         )
         val deepTechnicals = if (analysisBars !== chartBars) {
             TechnicalIndicatorEngine.analyze(
@@ -541,7 +547,8 @@ class MarketDataRepository {
                 bars = analysisBars,
                 tvQuote = tvQuote,
                 currencySymbol = curr,
-                isIntraday = false
+                isIntraday = false,
+                exchange = resolvedEx
             )
         } else {
             chartTechnicals
@@ -584,9 +591,11 @@ class MarketDataRepository {
             )
         }
 
-        val benchmarkSnapshot = precomputedBenchmark ?: withTimeoutOrNull(900L) {
-            runCatching { fetchBenchmarkSnapshot(tvQuote.assetClass, targetEx, cleanSymbol) }.getOrNull()
-        }
+        val effectiveBenchmarkTf = if (analysisBars !== chartBars) ChartTimeframe.Y1 else resolveBenchmarkTimeframe(timeframe)
+        val benchmarkSnapshot = (if (analysisBars !== chartBars) null else precomputedBenchmark)
+            ?: withTimeoutOrNull(900L) {
+                runCatching { fetchBenchmarkSnapshot(tvQuote.assetClass, targetEx, cleanSymbol, effectiveBenchmarkTf) }.getOrNull()
+            }
 
         val rlPolicy = RlTradingAgent.evaluatePolicy(
             symbol = cleanSymbol,
@@ -594,10 +603,11 @@ class MarketDataRepository {
             analysis = deepTechnicals
         )
 
+        val analysisTech = if (analysisBars !== chartBars) deepTechnicals else mergedTechnicals
         val prediction = PredictionEngine.predict(
             symbol = cleanSymbol,
             bars = analysisBars,
-            tech = mergedTechnicals,
+            tech = analysisTech,
             rl = rlPolicy,
             quote = tvQuote,
             currencySymbol = curr,
@@ -614,23 +624,38 @@ class MarketDataRepository {
         )
     }
 
+    private fun resolveBenchmarkTimeframe(timeframe: ChartTimeframe): ChartTimeframe = when (timeframe) {
+        ChartTimeframe.Y5, ChartTimeframe.MAX -> ChartTimeframe.Y5
+        ChartTimeframe.Y1, ChartTimeframe.M6, ChartTimeframe.YTD -> ChartTimeframe.Y1
+        ChartTimeframe.M1, ChartTimeframe.M3 -> ChartTimeframe.M3
+        else -> timeframe
+    }
+
     private suspend fun fetchBenchmarkSnapshot(
         assetClass: AssetClass,
         exchange: String,
-        symbol: String
+        symbol: String,
+        timeframe: ChartTimeframe = ChartTimeframe.M3
     ): BenchmarkSnapshot? = withContext(Dispatchers.IO) {
         val isIndia = isIndianStock(exchange, symbol)
-        val key = when {
+        val cleanBare = symbol.trim().uppercase().substringAfter(':')
+        val isBtc = cleanBare == "BTC" || cleanBare == "BTCUSD" || cleanBare == "BTCUSDT" || cleanBare == "BTC-USD"
+        val baseKey = when {
+            assetClass == AssetClass.CRYPTO && isBtc -> "CRYPTO_BTC_ETH"
             assetClass == AssetClass.CRYPTO -> "CRYPTO_BTC"
             assetClass == AssetClass.FOREX -> "FX_DXY"
             assetClass == AssetClass.COMMODITIES -> "CMDTY_DXY"
             isIndia -> "INDIA"
             else -> "US"
         }
+        val benchTf = resolveBenchmarkTimeframe(timeframe)
+        val cacheKey = "${baseKey}_${benchTf.label}"
         val now = System.currentTimeMillis()
-        benchmarkCache[key]?.takeIf { now - it.first < 120_000L }?.let { return@withContext it.second }
+        val ttlMs = if (benchTf.isIntraday) 20_000L else 120_000L
+        benchmarkCache[cacheKey]?.takeIf { now - it.first < ttlMs }?.let { return@withContext it.second }
 
-        val benchSym = when (key) {
+        val benchSym = when (baseKey) {
+            "CRYPTO_BTC_ETH" -> "ETH-USD"
             "CRYPTO_BTC" -> "BTC-USD"
             "FX_DXY", "CMDTY_DXY" -> "DXY"
             "INDIA" -> "^NSEI"
@@ -644,7 +669,7 @@ class MarketDataRepository {
         coroutineScope {
             val benchDef = async {
                 try {
-                    fetchBestChartPayload(benchSym, "", ChartTimeframe.M3)
+                    fetchBestChartPayload(benchSym, "", benchTf)
                 } catch (_: Exception) {
                     null
                 }
@@ -677,7 +702,7 @@ class MarketDataRepository {
                 vixSymbol = vixSym,
                 vixLevel = vixLvl,
                 vixChangePct = vixChg
-            ).also { benchmarkCache[key] = now to it }
+            ).also { benchmarkCache[cacheKey] = now to it }
         }
     }
 

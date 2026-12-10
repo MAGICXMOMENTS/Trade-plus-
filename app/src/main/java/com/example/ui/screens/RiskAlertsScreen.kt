@@ -69,6 +69,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.example.R
 import com.example.data.model.AlertSeverity
+import com.example.data.model.AlertType
 import com.example.data.model.RiskTolerance
 import com.example.data.model.UiState
 import com.example.notifications.RiskAlertNotifier
@@ -467,8 +468,14 @@ fun RiskAlertsScreen(
                                             text = "${rule.symbol} • ${rule.alertTypeEnum().label}",
                                             style = MaterialTheme.typography.titleSmall
                                         )
+                                        val ruleAlertType = rule.alertTypeEnum()
+                                        val thresholdTextFormatted = when (ruleAlertType) {
+                                            AlertType.STOP_LOSS, AlertType.TAKE_PROFIT ->
+                                                formatAssetNumber(rule.thresholdValue, symbol = rule.symbol)
+                                            else -> String.format(Locale.US, "%.1f", rule.thresholdValue)
+                                        }
                                         Text(
-                                            text = "Threshold: ${formatAssetNumber(rule.thresholdValue)} ${rule.alertTypeEnum().unitHint}",
+                                            text = "Threshold: $thresholdTextFormatted ${ruleAlertType.unitHint}",
                                             style = MonoNumericSmall,
                                             color = RiskAmber
                                         )
@@ -535,7 +542,7 @@ fun RiskAlertsScreen(
                         OutlinedTextField(
                             value = capitalText,
                             onValueChange = { capitalText = it },
-                            label = { Text("Account Capital ($)") },
+                            label = { Text("Account Capital") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()

@@ -232,7 +232,8 @@ fun AiLabScreen(
                                     MultiAiEnsembleCard(
                                         forecast = fState.data,
                                         currencySymbol = currency,
-                                        currentPrice = q.price
+                                        currentPrice = q.price,
+                                        exchange = q.exchange
                                     )
                                 }
                                 else -> Unit
@@ -242,7 +243,8 @@ fun AiLabScreen(
                                 PredictionLabSummaryCard(
                                     prediction = pred,
                                     currencySymbol = currency,
-                                    currentPrice = q.price
+                                    currentPrice = q.price,
+                                    exchange = q.exchange
                                 )
                             }
                         }
@@ -252,7 +254,9 @@ fun AiLabScreen(
                                 item {
                                     InstitutionalQuantEdgeCard(
                                         currency = currency,
-                                        report = instReport
+                                        report = instReport,
+                                        exchange = q.exchange,
+                                        symbol = q.symbol
                                     )
                                 }
                             }
@@ -276,14 +280,16 @@ fun AiLabScreen(
                                     currencySymbol = currency,
                                     defaultCapital = riskProfile.accountCapital,
                                     defaultRiskPct = riskProfile.defaultRiskPerTradePct,
-                                    technicals = tech
+                                    technicals = tech,
+                                    exchange = q.exchange
                                 )
                             }
 
                             item {
                                 KeyLevelsAndPivotsCard(
                                     currencySymbol = currency,
-                                    technicals = tech
+                                    technicals = tech,
+                                    exchange = q.exchange
                                 )
                             }
                         }
@@ -299,7 +305,8 @@ fun AiLabScreen(
 private fun PredictionLabSummaryCard(
     prediction: StrongPredictionResult,
     currencySymbol: String,
-    currentPrice: Double
+    currentPrice: Double,
+    exchange: String = ""
 ) {
     val dirColor = if (prediction.isUp) BullEmerald else BearCoral
     val dirBg = if (prediction.isUp) BullEmeraldDim.copy(alpha = 0.45f) else BearCoralDim.copy(alpha = 0.45f)
@@ -358,9 +365,9 @@ private fun PredictionLabSummaryCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                MetricTile("7D TARGET", "$currencySymbol${fmtMoney(prediction.target7d)}", dirColor, Modifier.weight(1f))
-                MetricTile("30D TARGET", "$currencySymbol${fmtMoney(prediction.target30d)}", AiCyan, Modifier.weight(1f))
-                MetricTile("STOP LOSS", "$currencySymbol${fmtMoney(prediction.stopLossPrice)}", BearCoral, Modifier.weight(1f))
+                MetricTile("7D TARGET", "$currencySymbol${fmtMoney(prediction.target7d, exchange, prediction.symbol)}", dirColor, Modifier.weight(1f))
+                MetricTile("30D TARGET", "$currencySymbol${fmtMoney(prediction.target30d, exchange, prediction.symbol)}", AiCyan, Modifier.weight(1f))
+                MetricTile("STOP LOSS", "$currencySymbol${fmtMoney(prediction.stopLossPrice, exchange, prediction.symbol)}", BearCoral, Modifier.weight(1f))
             }
 
             Surface(
@@ -525,4 +532,5 @@ private fun MetricTile(
     }
 }
 
-private fun fmtMoney(v: Double): String = formatAssetNumber(v, withThousands = true)
+private fun fmtMoney(v: Double, exchange: String = "", symbol: String = ""): String =
+    formatAssetNumber(v, exchange = exchange, symbol = symbol, withThousands = true)

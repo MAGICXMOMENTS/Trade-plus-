@@ -29,7 +29,8 @@ object IntradayScannerEngine {
             bars = bars,
             tvQuote = quote,
             currencySymbol = curr,
-            isIntraday = true
+            isIntraday = true,
+            exchange = exchange.ifBlank { quote?.exchange.orEmpty() }
         )
 
         val lastBar = bars.last()
@@ -45,16 +46,22 @@ object IntradayScannerEngine {
             it.stateLabel.contains("TRIGGERED") || it.stateLabel.contains("ARMED")
         }
 
+        val alignedRecentMarker = recentMarker?.takeIf { m ->
+            m.barIndex >= bars.size - 2 ||
+                (m.isBuy && tech.compositeScore > -10) ||
+                (!m.isBuy && tech.compositeScore < 10)
+        }
+
         val bullish = when {
-            recentMarker != null -> recentMarker.isBuy
+            alignedRecentMarker != null -> alignedRecentMarker.isBuy
             tech.compositeScore >= 10 -> true
             tech.compositeScore <= -10 -> false
             else -> livePrice >= tech.vwap && tech.supertrendBullish
         }
 
         // Compute directional entry, stop-loss, and target1 strictly matched to setup side
-        val priceFloor = (livePrice * 0.0001).coerceAtLeast(1e-7)
-        val atr = tech.atr14.coerceAtLeast(livePrice * 0.004)
+        val priceFloor = (livePrice * 0.0001).coerceAtLeast(1e-9)
+        val atr = tech.atr14.coerceAtLeast((livePrice * 0.0003).coerceAtLeast(1e-8))
         val entryLow: Double
         val entryHigh: Double
         val stopLoss: Double

@@ -5,6 +5,7 @@ import com.example.quant.PredictionEngine
 import com.example.quant.RlTradingAgent
 import com.example.quant.TechnicalIndicatorEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.sin
@@ -431,5 +432,414 @@ class QuantEngineUnitTest {
         assertTrue(scanSetup != null)
         assertTrue(scanSetup!!.entryLow > 0.0 && scanSetup.riskRewardRatio.isFinite())
     }
-}
 
+    @Test
+    fun microCapSubCentAndForexPrecisionProduceValidSignalsAndTargets() {
+        // 1. Sub-cent crypto ($0.000024 range, e.g. PEPE/SHIB)
+        var subPrice = 0.000020
+        val subBars = (0 until 90).map { i ->
+            val drift = 0.00000008 + 0.0000004 * sin(i / 5.0)
+            val open = subPrice
+            val close = (subPrice + drift).coerceAtLeast(0.000005)
+            val high = maxOf(open, close) + 0.0000006
+            val low = minOf(open, close) - 0.0000005
+            subPrice = close
+            OhlcvBar(
+                timestampSec = 1_710_000_000L + i * 86_400L,
+                open = open,
+                high = high,
+                low = low,
+                close = close,
+                volume = 500_000_000L
+            )
+        }
+        val subTech = TechnicalIndicatorEngine.analyze("PEPEUSDT", subBars, currencySymbol = "$")
+        assertTrue(subTech.bollingerPercentB in -0.5..1.5)
+        assertTrue(subTech.stochK in 0.0..100.0)
+        assertTrue(subTech.williamsR14 in -100.0..0.0)
+        assertTrue(subTech.atr14 > 0.0 && subTech.atr14 < subTech.currentPrice * 0.25)
+        assertTrue(subTech.stopLossLevel in (subTech.currentPrice * 0.4)..subTech.currentPrice)
+
+        val subRl = RlTradingAgent.evaluatePolicy("PEPEUSDT", subBars, subTech)
+        val subPred = PredictionEngine.predict("PEPEUSDT", subBars, subTech, subRl, currencySymbol = "$")
+        assertTrue(subPred.target7d in (subTech.currentPrice * 0.5)..(subTech.currentPrice * 1.8))
+        assertTrue(subPred.target30d in (subTech.currentPrice * 0.4)..(subTech.currentPrice * 2.5))
+
+        // 2. Tight Forex 5m bars (EURUSD ~ 1.08420)
+        var fxPrice = 1.08400
+        val fxBars = (0 until 90).map { i ->
+            val drift = 0.00003 * sin(i / 4.0)
+            val open = fxPrice
+            val close = fxPrice + drift
+            val high = maxOf(open, close) + 0.00018
+            val low = minOf(open, close) - 0.00016
+            fxPrice = close
+            OhlcvBar(
+                timestampSec = 1_710_000_000L + i * 300L,
+                open = open,
+                high = high,
+                low = low,
+                close = close,
+                volume = 12_000L
+            )
+        }
+        val fxTech = TechnicalIndicatorEngine.analyze("EURUSD", fxBars, currencySymbol = "$", isIntraday = true)
+        assertTrue(fxTech.atr14 in 0.00025..0.005)
+        assertTrue(fxTech.bollingerPercentB in -0.5..1.5)
+        val fxRl = RlTradingAgent.evaluatePolicy("EURUSD", fxBars, fxTech)
+        val fxPred = PredictionEngine.predict("EURUSD", fxBars, fxTech, fxRl, currencySymbol = "$")
+        assertTrue(fxPred.target7d in 0.90..1.25)
+        assertTrue(fxPred.target30d in 0.85..1.35)
+    }
+
+    @Test
+    fun rlTradingAgentHandlesBearishCrashRegimeWithoutDefaultingToLong() {
+        var price = 200.0
+        val bars = (0 until 100).map { i ->
+            val drift = if (i < 70) -0.4 else -2.8
+            val open = price
+            val close = (price + drift).coerceAtLeast(35.0)
+            val high = maxOf(open, close) + 0.8
+            val low = minOf(open, close) - 1.2
+            price = close
+            OhlcvBar(
+                timestampSec = 1_700_000_000L + i * 86_400L,
+                open = open,
+                high = high,
+                low = low,
+                close = close,
+                volume = 2_000_000L
+            )
+        }
+        val tech = TechnicalIndicatorEngine.analyze("CRASH", bars)
+        val policy = RlTradingAgent.evaluatePolicy("CRASH", bars, tech)
+        assertTrue(policy.optimalAction != com.example.data.model.RlAction.ENTER_LONG)
+        assertTrue(policy.sharpeRatio.isFinite())
+    }
+
+    @Test
+    fun advancedQuantSignalsVerifyFourierPhaseGrangerLeadAndTimestampAlignment() {
+        val t0 = 1_710_000_000L
+        val driverReturns = (0 until 80).map { i -> 0.015 * sin(2.0 * kotlin.math.PI * i / 16.0) }
+        var bPrice = 1000.0
+        val benchBars = mutableListOf<OhlcvBar>()
+        for (i in 0 until 80) {
+            val open = bPrice
+            val close = if (i == 0) open else bPrice * kotlin.math.exp(driverReturns[i])
+            bPrice = close
+            benchBars.add(
+                OhlcvBar(
+                    timestampSec = t0 + i * 86_400L,
+                    open = open,
+                    high = maxOf(open, close) * 1.004,
+                    low = minOf(open, close) * 0.996,
+                    close = close,
+                    volume = 1_000_000L
+                )
+            )
+        }
+
+        // Asset follows driver at 1-bar lag + sinusoidal wave ending near trough
+        var aPrice = 100.0
+        val assetBars = mutableListOf<OhlcvBar>()
+        for (i in 0 until 80) {
+            val laggedRet = if (i >= 1) 0.85 * driverReturns[i - 1] else 0.0
+            val open = aPrice
+            val close = if (i == 0) open else aPrice * kotlin.math.exp(laggedRet)
+            aPrice = close
+            assetBars.add(
+                OhlcvBar(
+                    timestampSec = t0 + i * 86_400L + 120L, // slight offset within same bar bucket
+                    open = open,
+                    high = maxOf(open, close) * 1.005,
+                    low = minOf(open, close) * 0.995,
+                    close = close,
+                    volume = 800_000L
+                )
+            )
+        }
+
+        val aligned = com.example.quant.AdvancedQuantSignalsEngine.alignBarsByTimestamp(assetBars, benchBars, maxPairs = 60)
+        assertTrue(aligned.size >= 50)
+
+        val sp = com.example.quant.AdvancedQuantSignalsEngine.computeSignalProcessing(assetBars, atr = 1.5)
+        assertTrue(sp.dominantCyclePeriodBars in 10..22)
+
+        val sc = com.example.quant.AdvancedQuantSignalsEngine.computeStochasticAndCausal(
+            bars = assetBars,
+            benchmark = com.example.quant.BenchmarkSnapshot(
+                benchmarkSymbol = "^GSPC",
+                benchmarkBars = benchBars,
+                benchmarkChangePct = 0.5,
+                vixSymbol = "^VIX",
+                vixLevel = 15.0,
+                vixChangePct = -1.0
+            ),
+            horizonBars = 5,
+            calibratedUpProbPct = 55,
+            historicalResidualRatios = listOf(0.01, 0.02, 0.015, 0.025, 0.018, 0.022, 0.014, 0.019, 0.03),
+            atr = 1.5
+        )
+        assertTrue(sc.grangerBenchmarkLeadScore >= 20)
+        assertTrue(sc.mcCvar95Pct >= sc.mcVar95Pct)
+        assertTrue(sc.conformalLowPrice < assetBars.last().close)
+        assertTrue(sc.conformalHighPrice > assetBars.last().close)
+    }
+
+    @Test
+    fun ensembleAggregatorSynthesizesCloudAndQuantWithSubCentPrecision() {
+        val subBars = generateDeterministicUptrendBars(90).map { b ->
+            b.copy(open = b.open * 0.00001, high = b.high * 0.00001, low = b.low * 0.00001, close = b.close * 0.00001)
+        }
+        val price = subBars.last().close
+        val quote = sampleQuote("BONKUSDT", "BINANCE", price = price, tvRecommendAll = 0.45, tvRsi = 58.0)
+        val tech = TechnicalIndicatorEngine.analyze("BONKUSDT", subBars, quote, currencySymbol = "$")
+        val rl = RlTradingAgent.evaluatePolicy("BONKUSDT", subBars, tech)
+        val quantPred = PredictionEngine.predict("BONKUSDT", subBars, tech, rl, quote, currencySymbol = "$")
+
+        val agentOutputs = listOf(
+            com.example.quant.AiPredictorOutput(
+                agentId = "tech_strategist",
+                agentName = "AI Technical Strategist",
+                specialty = "Structure",
+                weight = 0.26,
+                shortTermBias = "Bullish",
+                mediumTermBias = "Upward",
+                directionVote = com.example.data.model.PredictionDirectionVote.BULLISH,
+                upProbabilityPct = 66,
+                confidencePercent = 78,
+                sentimentScore = 42,
+                targetLow = price * 0.91,
+                targetBase = price * 1.12,
+                targetHigh = price * 1.28,
+                keySignal = "Supertrend Breakout",
+                thesis = "Aligned uptrend",
+                catalysts = listOf("Volume expansion"),
+                riskFactors = listOf("Support retest"),
+                entryExitGuidance = "Scale on dip",
+                riskManagementAdvice = "Stop below EMA21"
+            )
+        )
+
+        val result = com.example.quant.EnsemblePredictionAggregator.synthesizeEnsemble(
+            quote = quote,
+            technicals = tech,
+            rlPolicy = rl,
+            riskProfile = com.example.data.model.RiskProfile(),
+            cloudPredictions = agentOutputs,
+            quantPrediction = quantPred,
+            currencySymbol = "$"
+        )
+
+        assertTrue(result.projectedTargetLow <= result.projectedTargetBase)
+        assertTrue(result.projectedTargetBase <= result.projectedTargetHigh)
+        assertTrue(result.projectedTargetBase in (price * 0.5)..(price * 2.5))
+        assertTrue(result.agreementPercent in 25..99)
+        assertEquals(2, result.agentPredictions.size)
+    }
+
+    @Test
+    fun multiAssetRoutingAndPrecisionFormattingHandleAllTradingViewClasses() {
+        assertEquals(com.example.data.model.AssetClass.CRYPTO, com.example.data.model.detectAssetClass("BTCUSDT"))
+        assertEquals(com.example.data.model.AssetClass.FOREX, com.example.data.model.detectAssetClass("EURUSD"))
+        assertEquals(com.example.data.model.AssetClass.COMMODITIES, com.example.data.model.detectAssetClass("XAUUSD"))
+        assertEquals(com.example.data.model.AssetClass.FUTURES, com.example.data.model.detectAssetClass("ES1!"))
+        assertEquals(com.example.data.model.AssetClass.INDICES, com.example.data.model.detectAssetClass("NIFTY", "NSE"))
+        assertEquals(com.example.data.model.AssetClass.STOCKS, com.example.data.model.detectAssetClass("RELIANCE", "NSE"))
+
+        assertEquals("BINANCE:BTCUSDT", com.example.data.model.toCanonicalTvTicker("BTC"))
+        assertEquals("FX:EURUSD", com.example.data.model.toCanonicalTvTicker("EURUSD"))
+        assertEquals("FX_IDC:USDINR", com.example.data.model.toCanonicalTvTicker("USDINR"))
+        assertEquals("OANDA:XAUUSD", com.example.data.model.toCanonicalTvTicker("XAUUSD"))
+        assertEquals("CME_MINI:ES1!", com.example.data.model.toCanonicalTvTicker("ES1!"))
+        assertEquals("NSE:RELIANCE", com.example.data.model.toCanonicalTvTicker("RELIANCE.NS"))
+
+        // Sub-cent crypto keeps 8 decimals, FX keeps 5/3 decimals
+        assertEquals("0.00001234", com.example.data.model.formatAssetNumber(0.00001234, "BINANCE", "PEPEUSDT"))
+        assertEquals("1.08420", com.example.data.model.formatAssetNumber(1.0842, "FX", "EURUSD"))
+        assertEquals("152.340", com.example.data.model.formatAssetNumber(152.34, "FX", "USDJPY"))
+        assertEquals("₹", com.example.data.model.resolveCurrencySymbol("NSE", "RELIANCE"))
+        assertEquals("", com.example.data.model.resolveCurrencySymbol("FX", "EURUSD"))
+        assertEquals("$", com.example.data.model.resolveCurrencySymbol("OANDA", "XAUUSD"))
+    }
+
+    @Test
+    fun candleCountdownAndRealtimePatchHandleRolloversAndClosedMarkets() {
+        val barOpenSec = 1_700_000_100L // exact 5m boundary + 15m offset test
+        val min5 = com.example.data.model.ChartTimeframe.MIN5
+        val state1 = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = barOpenSec,
+            timeframe = min5,
+            nowMs = (barOpenSec + 42L) * 1000L,
+            assetClass = com.example.data.model.AssetClass.STOCKS
+        )
+        assertEquals(258L, state1.remainingSec)
+        assertEquals("04:18", state1.formattedTimer)
+        assertFalse(state1.isMarketClosed)
+
+        val h1 = com.example.data.model.ChartTimeframe.H1
+        val nseOpenSec = 1_700_018_100L // :15 offset like NSE 09:15 IST
+        val stateNse = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = nseOpenSec,
+            timeframe = h1,
+            nowMs = (nseOpenSec + 3_700L) * 1000L, // 100s into the next hour while awaiting feed
+            assetClass = com.example.data.model.AssetClass.STOCKS
+        )
+        assertEquals(3_500L, stateNse.remainingSec)
+        assertEquals("58:20", stateNse.formattedTimer)
+        assertFalse(stateNse.isMarketClosed)
+
+        val h4 = com.example.data.model.ChartTimeframe.H4
+        val state4h = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = barOpenSec,
+            timeframe = h4,
+            nowMs = (barOpenSec + 6_950L) * 1000L,
+            assetClass = com.example.data.model.AssetClass.CRYPTO
+        )
+        assertEquals("02:04:10", state4h.formattedTimer)
+
+        // Weekend closed equity detection vs 24/7 crypto
+        val weekendEquity = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = barOpenSec,
+            timeframe = min5,
+            nowMs = (barOpenSec + 20_000L) * 1000L,
+            assetClass = com.example.data.model.AssetClass.STOCKS
+        )
+        assertTrue(weekendEquity.isMarketClosed)
+        assertEquals("CLOSED", weekendEquity.formattedTimer)
+
+        val cryptoOpen = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = barOpenSec,
+            timeframe = com.example.data.model.ChartTimeframe.MIN1,
+            nowMs = (barOpenSec + 125L) * 1000L,
+            assetClass = com.example.data.model.AssetClass.CRYPTO
+        )
+        assertFalse(cryptoOpen.isMarketClosed)
+        assertEquals("00:55", cryptoOpen.formattedTimer)
+
+        // Real-time tick patching: same bar patch, multi-bucket catchup, and new exchange bar
+        val baseBars = listOf(
+            OhlcvBar(timestampSec = 1_700_000_100L, open = 100.0, high = 101.0, low = 99.5, close = 100.5, volume = 500L)
+        )
+        val sameTick = com.example.data.model.RealtimeTickUpdate(
+            symbol = "BTCUSDT",
+            exchange = "BINANCE",
+            tvTicker = "BINANCE:BTCUSDT",
+            price = 102.0,
+            bar = null,
+            timestampMs = 1_700_000_130L * 1000L
+        )
+        val (patchedSame, openedSame) = com.example.data.remote.RealtimeMarketStreamService.patchBarsWithRealtimeTick(
+            bars = baseBars,
+            tick = sameTick,
+            timeframe = min5
+        )
+        assertFalse(openedSame)
+        assertEquals(1, patchedSame.size)
+        assertEquals(102.0, patchedSame.last().close, 1e-6)
+        assertEquals(102.0, patchedSame.last().high, 1e-6)
+
+        // Quote-only rollover even 4 buckets later (catching up lagging REST bar) opens new candle
+        val catchupTick = com.example.data.model.RealtimeTickUpdate(
+            symbol = "NVDA",
+            exchange = "NASDAQ",
+            tvTicker = "NASDAQ:NVDA",
+            price = 103.5,
+            bar = null,
+            timestampMs = (1_700_000_100L + 1_205L) * 1000L
+        )
+        val (patchedCatchup, openedCatchup) = com.example.data.remote.RealtimeMarketStreamService.patchBarsWithRealtimeTick(
+            bars = patchedSame,
+            tick = catchupTick,
+            timeframe = min5
+        )
+        assertTrue(openedCatchup)
+        assertEquals(2, patchedCatchup.size)
+        assertEquals(1_700_000_100L + 1_200L, patchedCatchup.last().timestampSec)
+        assertEquals(103.5, patchedCatchup.last().close, 1e-6)
+    }
+
+    @Test
+    fun fractionalPositionSizingWatchlistNormalizationAndFxFormattingWorkAccurately() {
+        // 1. High-priced crypto fractional position sizing (must not clamp to 1 full BTC)
+        val btcShares = com.example.data.model.computePositionShares(maxRiskCash = 150.0, riskPerShare = 3000.0)
+        assertEquals(0.05, btcShares, 1e-6)
+        assertEquals("0.05", com.example.data.model.formatPositionShares(btcShares))
+
+        val eqShares = com.example.data.model.computePositionShares(maxRiskCash = 250.0, riskPerShare = 17.50)
+        assertEquals(14.0, eqShares, 1e-6)
+        assertEquals("14", com.example.data.model.formatPositionShares(eqShares))
+
+        assertEquals(0.0, com.example.data.model.computePositionShares(0.0, 10.0), 1e-6)
+
+        // 2. Watchlist .NS/.BO suffix normalization
+        assertTrue(com.example.data.model.watchlistSymbolsMatch("RELIANCE.NS", "NSE", "RELIANCE", "NSE"))
+        assertTrue(com.example.data.model.watchlistSymbolsMatch("TCS", "", "TCS.NS", "NSE"))
+        assertFalse(com.example.data.model.watchlistSymbolsMatch("RELIANCE", "NSE", "TCS", "NSE"))
+        assertFalse(com.example.data.model.watchlistSymbolsMatch("AAPL", "NASDAQ", "AAPL", "NSE"))
+
+        // 3. FX 5-dec / JPY 3-dec propagation + clean ratio/RSI/percentage formatting
+        var fxPrice = 152.100
+        val jpyBars = (0 until 70).map { i ->
+            val open = fxPrice
+            val close = fxPrice + 0.04 * sin(i / 4.0) + 0.02
+            fxPrice = close
+            OhlcvBar(
+                timestampSec = 1_710_000_000L + i * 3_600L,
+                open = open,
+                high = maxOf(open, close) + 0.12,
+                low = minOf(open, close) - 0.10,
+                close = close,
+                volume = 50_000L
+            )
+        }
+        val jpyQuote = sampleQuote("USDJPY", "FX", price = jpyBars.last().close, tvRecommendAll = 0.40, tvRsi = 73.5)
+        val jpyTech = TechnicalIndicatorEngine.analyze(
+            symbol = "USDJPY",
+            bars = jpyBars,
+            tvQuote = jpyQuote,
+            currencySymbol = "",
+            isIntraday = true,
+            exchange = "FX"
+        )
+        val supertrendItem = jpyTech.breakdown.first { it.name.startsWith("Supertrend") }
+        assertTrue(
+            "Expected 3-decimal JPY Supertrend formatting, got ${supertrendItem.valueFormatted}",
+            supertrendItem.valueFormatted.substringAfter('.').length == 3
+        )
+
+        val jpyRl = RlTradingAgent.evaluatePolicy("USDJPY", jpyBars, jpyTech)
+        val jpyPred = PredictionEngine.predict("USDJPY", jpyBars, jpyTech, jpyRl, quote = jpyQuote, currencySymbol = "")
+        val rrSuggestion = jpyPred.suggestions.firstOrNull { it.actionLabel.startsWith("1:") }
+        if (rrSuggestion != null) {
+            val rrDecimals = rrSuggestion.actionLabel.removePrefix("1:").removeSuffix(" R:R").substringAfter('.')
+            assertEquals(2, rrDecimals.length)
+        }
+
+        val triggered = com.example.quant.RiskAlertEvaluator.evaluate(
+            positions = emptyList(),
+            rules = listOf(
+                com.example.data.model.RiskAlertRule(
+                    id = "r_jpy_tp",
+                    symbol = "USDJPY",
+                    alertType = com.example.data.model.AlertType.TAKE_PROFIT.name,
+                    thresholdValue = 150.0,
+                    active = true
+                ),
+                com.example.data.model.RiskAlertRule(
+                    id = "r_jpy_rsi",
+                    symbol = "USDJPY",
+                    alertType = com.example.data.model.AlertType.RSI_OVERBOUGHT.name,
+                    thresholdValue = 70.0,
+                    active = true
+                )
+            ),
+            quotes = mapOf("USDJPY" to jpyQuote),
+            profile = com.example.data.model.RiskProfile()
+        )
+        val tpAlert = triggered.first { it.id == "rule_r_jpy_tp" }
+        assertTrue(tpAlert.title.contains("150.000"))
+        val rsiAlert = triggered.first { it.id == "rule_r_jpy_rsi" }
+        assertTrue(rsiAlert.title.contains("(73.5)"))
+    }
+}

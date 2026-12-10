@@ -82,7 +82,7 @@ class PriceAlertCheckWorker(
                     activeRules.map { it.symbol }
                 )
                 .map { it.trim().uppercase() }
-                .filter { it.isNotBlank() }
+                .filter { it.isNotBlank() && it != "PORTFOLIO" }
                 .distinct()
 
             if (monitoredSymbols.isEmpty()) {

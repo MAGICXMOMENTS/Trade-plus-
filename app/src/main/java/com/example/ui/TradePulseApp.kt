@@ -67,6 +67,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -429,13 +432,13 @@ private fun AuthenticatedShell(
     }
 
     LaunchedEffect(launchSymbol, launchOpenAlerts) {
-        if (!launchSymbol.isNullOrBlank()) {
+        if (!launchSymbol.isNullOrBlank() && !launchSymbol.equals("PORTFOLIO", ignoreCase = true)) {
             viewModel.selectStock(launchSymbol)
             navController.navigate(ROUTE_STOCK_DETAIL) {
                 launchSingleTop = true
             }
             onConsumeLaunchTarget()
-        } else if (launchOpenAlerts) {
+        } else if (launchOpenAlerts || launchSymbol.equals("PORTFOLIO", ignoreCase = true)) {
             navController.navigate(ROUTE_ALERTS) {
                 popUpTo(navController.graph.findStartDestination().id) {
                     saveState = true
@@ -601,6 +604,20 @@ private fun AuthenticatedShell(
         }
 
         if (isFullScreenChartOpen) {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                viewModel.setFullScreenChartActive(true)
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        viewModel.onAppResumedForLiveChart()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                    viewModel.setFullScreenChartActive(false)
+                }
+            }
             val currentSuccess = (stockIntelState as? UiState.Success)?.data
             Box(
                 modifier = Modifier
@@ -723,6 +740,7 @@ private fun AuthenticatedShell(
             val bundle = (stockIntelState as? UiState.Success)?.data
             AddRiskAlertDialog(
                 prefillSymbol = selectedSymbol,
+                prefillExchange = bundle?.quote?.exchange.orEmpty(),
                 prefillPrice = bundle?.quote?.price,
                 prefillStopLoss = fullScreenAlertPrefillStop ?: bundle?.technicals?.stopLossLevel,
                 onDismiss = { showFullScreenAlertDialog = false },

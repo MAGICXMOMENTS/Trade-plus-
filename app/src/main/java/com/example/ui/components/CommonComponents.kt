@@ -61,10 +61,14 @@ import com.example.BuildConfig
 import com.example.data.firebase.getAppCheckDebugToken
 import com.example.data.firebase.readStringResourceSafely
 import com.example.data.model.AlertType
+import com.example.data.model.AssetClass
 import com.example.data.model.Position
 import com.example.data.model.RlAction
 import com.example.data.model.SignalTier
+import com.example.data.model.detectAssetClass
 import com.example.data.model.formatAssetNumber
+import com.example.data.model.formatPositionShares
+import com.example.data.model.toCanonicalTvTicker
 import com.example.data.remote.currencyFor
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
@@ -361,31 +365,31 @@ fun PositionEditorDialog(
         mutableStateOf(existingPosition?.companyName ?: prefillCompanyName)
     }
     var sharesText by remember(existingPosition?.id) {
-        mutableStateOf(existingPosition?.shares?.let { fmtInput(it) } ?: "10")
+        mutableStateOf(existingPosition?.shares?.let { formatPositionShares(it) } ?: "10")
     }
     var entryText by remember(existingPosition?.id, prefillPrice) {
         mutableStateOf(
-            existingPosition?.avgEntryPrice?.let { fmtInput(it) }
-                ?: prefillPrice?.let { fmtInput(it) }
+            existingPosition?.avgEntryPrice?.let { fmtInput(it, exchange, symbol) }
+                ?: prefillPrice?.let { fmtInput(it, exchange, symbol) }
                 ?: ""
         )
     }
     var slText by remember(existingPosition?.id, prefillStopLoss) {
         mutableStateOf(
-            existingPosition?.stopLossPrice?.takeIf { it > 0.0 }?.let { fmtInput(it) }
-                ?: prefillStopLoss?.let { fmtInput(it) }
+            existingPosition?.stopLossPrice?.takeIf { it > 0.0 }?.let { fmtInput(it, exchange, symbol) }
+                ?: prefillStopLoss?.let { fmtInput(it, exchange, symbol) }
                 ?: ""
         )
     }
     var tpText by remember(existingPosition?.id, prefillTakeProfit) {
         mutableStateOf(
-            existingPosition?.takeProfitPrice?.takeIf { it > 0.0 }?.let { fmtInput(it) }
-                ?: prefillTakeProfit?.let { fmtInput(it) }
+            existingPosition?.takeProfitPrice?.takeIf { it > 0.0 }?.let { fmtInput(it, exchange, symbol) }
+                ?: prefillTakeProfit?.let { fmtInput(it, exchange, symbol) }
                 ?: ""
         )
     }
     var riskPctText by remember(existingPosition?.id) {
-        mutableStateOf(existingPosition?.maxRiskPercent?.let { fmtInput(it) } ?: "2.0")
+        mutableStateOf(existingPosition?.maxRiskPercent?.let { String.format(Locale.US, "%.1f", it) } ?: "2.0")
     }
     var notes by remember(existingPosition?.id) { mutableStateOf(existingPosition?.notes ?: "") }
     var validationError by remember(existingPosition?.id) { mutableStateOf<String?>(null) }
@@ -470,8 +474,9 @@ fun PositionEditorDialog(
                 )
                 OutlinedTextField(
                     value = notes,
-                    onValueChange = { notes = it },
+                    onValueChange = { notes = it.take(300) },
                     label = { Text("Thesis / Notes") },
+                    supportingText = { Text("${notes.length}/300") },
                     maxLines = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -495,9 +500,12 @@ fun PositionEditorDialog(
                     val rp = riskPctText.toDoubleOrNull() ?: 2.0
 
                     val inferredExchange = exchange.trim().ifBlank {
+                        val ac = detectAssetClass(cleanSym)
                         when {
-                            cleanSym.endsWith(".NS") -> "NSE"
-                            cleanSym.endsWith(".BO") -> "BSE"
+                            cleanSym.contains(':') -> cleanSym.substringBefore(':')
+                            cleanSym.endsWith(".NS") || cleanSym == "NIFTY" || cleanSym == "BANKNIFTY" -> "NSE"
+                            cleanSym.endsWith(".BO") || cleanSym == "SENSEX" -> "BSE"
+                            ac != AssetClass.STOCKS -> toCanonicalTvTicker(cleanSym, assetClass = ac).substringBefore(':', "NASDAQ")
                             else -> "NASDAQ"
                         }
                     }
@@ -547,19 +555,21 @@ fun PositionEditorDialog(
 @Composable
 fun AddRiskAlertDialog(
     prefillSymbol: String = "",
+    prefillExchange: String = "",
     prefillPrice: Double? = null,
     prefillStopLoss: Double? = null,
     onDismiss: () -> Unit,
     onSave: (symbol: String, alertType: AlertType, threshold: Double, notes: String) -> Unit
 ) {
     var symbol by remember(prefillSymbol) { mutableStateOf(prefillSymbol.ifBlank { "NVDA" }) }
+    val activeExchange = if (symbol.equals(prefillSymbol.ifBlank { "NVDA" }, ignoreCase = true)) prefillExchange else ""
     var selectedType by remember(prefillSymbol) { mutableStateOf(AlertType.STOP_LOSS) }
     var expanded by remember { mutableStateOf(false) }
-    var thresholdText by remember(prefillSymbol, prefillPrice, prefillStopLoss) {
+    var thresholdText by remember(prefillSymbol, prefillExchange, prefillPrice, prefillStopLoss) {
         mutableStateOf(
-            prefillStopLoss?.let { fmtInput(it) }
-                ?: prefillPrice?.let { fmtInput(it * 0.94) }
-                ?: "100.0"
+            prefillStopLoss?.let { fmtInput(it, prefillExchange, prefillSymbol) }
+                ?: prefillPrice?.let { fmtInput(it * 0.94, prefillExchange, prefillSymbol) }
+                ?: "100.00"
         )
     }
     var notes by remember(prefillSymbol) { mutableStateOf("") }
@@ -570,7 +580,12 @@ fun AddRiskAlertDialog(
         containerColor = TerminalSurface,
         title = { Text("Create Risk Management Alert", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = symbol,
                     onValueChange = { symbol = it.uppercase() },
@@ -606,10 +621,10 @@ fun AddRiskAlertDialog(
                                         AlertType.RSI_OVERSOLD -> "30.0"
                                         AlertType.DRAWDOWN_LIMIT -> "8.0"
                                         AlertType.SIGNAL_FLIP -> "0.0"
-                                        AlertType.STOP_LOSS -> prefillStopLoss?.let { fmtInput(it) }
-                                            ?: prefillPrice?.let { fmtInput(it * 0.94) }
-                                            ?: "100.0"
-                                        AlertType.TAKE_PROFIT -> prefillPrice?.let { fmtInput(it * 1.12) } ?: "150.0"
+                                        AlertType.STOP_LOSS -> prefillStopLoss?.let { fmtInput(it, activeExchange, symbol) }
+                                            ?: prefillPrice?.let { fmtInput(it * 0.94, activeExchange, symbol) }
+                                            ?: "100.00"
+                                        AlertType.TAKE_PROFIT -> prefillPrice?.let { fmtInput(it * 1.12, activeExchange, symbol) } ?: "150.00"
                                     }
                                     expanded = false
                                 }
@@ -627,8 +642,9 @@ fun AddRiskAlertDialog(
                 )
                 OutlinedTextField(
                     value = notes,
-                    onValueChange = { notes = it },
+                    onValueChange = { notes = it.take(200) },
                     label = { Text("Action Plan Note") },
+                    supportingText = { Text("${notes.length}/200") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -662,7 +678,8 @@ fun AddRiskAlertDialog(
     )
 }
 
-private fun fmtInput(v: Double): String = formatAssetNumber(v)
+private fun fmtInput(v: Double, exchange: String = "", symbol: String = ""): String =
+    formatAssetNumber(v, exchange = exchange, symbol = symbol)
 
 @Composable
 fun <T> TerminalSegmentedTabBar(

@@ -43,7 +43,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.TechnicalAnalysisResult
+import com.example.data.model.computePositionShares
 import com.example.data.model.formatAssetNumber
+import com.example.data.model.formatPositionShares
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
 import com.example.ui.theme.BearCoral
@@ -60,7 +62,6 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VwapViolet
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.floor
 
 @Composable
 fun InteractivePositionCalculatorCard(
@@ -69,6 +70,7 @@ fun InteractivePositionCalculatorCard(
     defaultCapital: Double,
     defaultRiskPct: Double,
     technicals: TechnicalAnalysisResult,
+    exchange: String = "",
     onApplyToPositionEditor: ((entry: Double, stopLoss: Double, target: Double, shares: Double) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -78,14 +80,14 @@ fun InteractivePositionCalculatorCard(
     var riskPctText by remember(symbol, defaultRiskPct) {
         mutableStateOf(String.format(Locale.US, "%.1f", defaultRiskPct.coerceIn(0.2, 10.0)))
     }
-    var entryText by remember(symbol, technicals.currentPrice) {
-        mutableStateOf(formatAssetNumber(technicals.currentPrice, symbol = symbol))
+    var entryText by remember(symbol, exchange) {
+        mutableStateOf(formatAssetNumber(technicals.currentPrice, exchange = exchange, symbol = symbol))
     }
-    var stopLossText by remember(symbol, technicals.stopLossLevel) {
-        mutableStateOf(formatAssetNumber(technicals.stopLossLevel, symbol = symbol))
+    var stopLossText by remember(symbol, exchange) {
+        mutableStateOf(formatAssetNumber(technicals.stopLossLevel, exchange = exchange, symbol = symbol))
     }
-    var targetText by remember(symbol, technicals.takeProfit1) {
-        mutableStateOf(formatAssetNumber(technicals.takeProfit1, symbol = symbol))
+    var targetText by remember(symbol, exchange) {
+        mutableStateOf(formatAssetNumber(technicals.takeProfit1, exchange = exchange, symbol = symbol))
     }
 
     val capital = capitalText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: defaultCapital
@@ -97,7 +99,8 @@ fun InteractivePositionCalculatorCard(
     val maxRiskCash = capital * (riskPct / 100.0)
     val riskPerShare = abs(entry - stopLoss).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
     val rewardPerShare = abs(target - entry).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
-    val shares = floor(maxRiskCash / riskPerShare).toInt().coerceAtLeast(1)
+    val shares = computePositionShares(maxRiskCash, riskPerShare)
+    val sharesFormatted = formatPositionShares(shares)
     val requiredCapital = shares * entry
     val potentialProfit = shares * rewardPerShare
     val actualRiskCash = shares * riskPerShare
@@ -155,20 +158,24 @@ fun InteractivePositionCalculatorCard(
                 }
                 FilterChip(
                     selected = false,
-                    onClick = { stopLossText = formatAssetNumber(technicals.stopLossLevel, symbol = symbol) },
+                    onClick = { stopLossText = formatAssetNumber(technicals.stopLossLevel, exchange = exchange, symbol = symbol) },
                     label = { Text("ATR SL") }
                 )
                 FilterChip(
                     selected = false,
                     onClick = {
-                        val st = technicals.supertrend.coerceAtMost(entry * 0.99)
-                        stopLossText = formatAssetNumber(st, symbol = symbol)
+                        val st = if (technicals.supertrend < entry) {
+                            technicals.supertrend
+                        } else {
+                            (entry - technicals.atr14 * 1.6).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
+                        }
+                        stopLossText = formatAssetNumber(st, exchange = exchange, symbol = symbol)
                     },
                     label = { Text("Supertrend SL") }
                 )
                 FilterChip(
                     selected = false,
-                    onClick = { targetText = formatAssetNumber(technicals.takeProfit2, symbol = symbol) },
+                    onClick = { targetText = formatAssetNumber(technicals.takeProfit2, exchange = exchange, symbol = symbol) },
                     label = { Text("TP2 Target") }
                 )
             }
@@ -231,7 +238,7 @@ fun InteractivePositionCalculatorCard(
             ) {
                 ToolMetricTile(
                     label = "BUY QTY",
-                    value = "$shares sh",
+                    value = "$sharesFormatted sh",
                     color = BullEmerald,
                     modifier = Modifier.weight(1f)
                 )
@@ -269,7 +276,7 @@ fun InteractivePositionCalculatorCard(
 
             if (onApplyToPositionEditor != null) {
                 Button(
-                    onClick = { onApplyToPositionEditor(entry, stopLoss, target, shares.toDouble()) },
+                    onClick = { onApplyToPositionEditor(entry, stopLoss, target, shares) },
                     colors = ButtonDefaults.buttonColors(containerColor = BullEmerald, contentColor = ObsidianBg),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -277,7 +284,7 @@ fun InteractivePositionCalculatorCard(
                         .height(48.dp)
                         .testTag("apply_calculated_trade_button")
                 ) {
-                    Text("Track $shares Shares @ $currencySymbol${formatAssetNumber(entry, symbol = symbol)}", fontWeight = FontWeight.Bold)
+                    Text("Track $sharesFormatted Shares @ $currencySymbol${formatAssetNumber(entry, exchange = exchange, symbol = symbol)}", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -288,6 +295,7 @@ fun InteractivePositionCalculatorCard(
 fun KeyLevelsAndPivotsCard(
     currencySymbol: String,
     technicals: TechnicalAnalysisResult,
+    exchange: String = "",
     modifier: Modifier = Modifier
 ) {
     var showFibonacci by remember { mutableStateOf(false) }
@@ -378,7 +386,7 @@ fun KeyLevelsAndPivotsCard(
                             color = if (distPct >= 0) BullEmerald else BearCoral
                         )
                         Text(
-                            text = "$currencySymbol${formatAssetNumber(level, symbol = technicals.symbol)}",
+                            text = "$currencySymbol${formatAssetNumber(level, exchange = exchange, symbol = technicals.symbol)}",
                             style = MonoNumericSmall,
                             color = color,
                             fontWeight = FontWeight.SemiBold
@@ -394,6 +402,7 @@ fun KeyLevelsAndPivotsCard(
 fun TrailingStopAndVolatilityCard(
     currencySymbol: String,
     technicals: TechnicalAnalysisResult,
+    exchange: String = "",
     modifier: Modifier = Modifier
 ) {
     val price = technicals.currentPrice.coerceAtLeast(1e-7)
@@ -425,13 +434,13 @@ fun TrailingStopAndVolatilityCard(
             ) {
                 ToolMetricTile(
                     label = "SUPERTREND (10,3)",
-                    value = "$currencySymbol${formatAssetNumber(technicals.supertrend, symbol = technicals.symbol)}",
+                    value = "$currencySymbol${formatAssetNumber(technicals.supertrend, exchange = exchange, symbol = technicals.symbol)}",
                     color = if (technicals.supertrendBullish) BullEmerald else BearCoral,
                     modifier = Modifier.weight(1f)
                 )
                 ToolMetricTile(
                     label = "VWAP ANCHOR",
-                    value = "$currencySymbol${formatAssetNumber(technicals.vwap, symbol = technicals.symbol)}",
+                    value = "$currencySymbol${formatAssetNumber(technicals.vwap, exchange = exchange, symbol = technicals.symbol)}",
                     color = VwapViolet,
                     modifier = Modifier.weight(1f)
                 )

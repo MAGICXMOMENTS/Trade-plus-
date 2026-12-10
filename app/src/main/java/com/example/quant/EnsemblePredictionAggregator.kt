@@ -45,7 +45,7 @@ object EnsemblePredictionAggregator {
         quantPrediction: StrongPredictionResult,
         weight: Double = 0.16
     ): AiPredictorOutput {
-        val price = quote.price.coerceAtLeast(1e-7)
+        val price = quote.price.coerceAtLeast(1e-9)
         val direction = when {
             quantPrediction.upProbabilityPct >= 56 -> PredictionDirectionVote.BULLISH
             quantPrediction.upProbabilityPct <= 44 -> PredictionDirectionVote.BEARISH
@@ -76,7 +76,7 @@ object EnsemblePredictionAggregator {
             targetBase = ordered[1],
             targetHigh = ordered[2],
             keySignal = "Score ${technicals.compositeScore}/100 • ${rlPolicy.optimalAction.label.substringBefore(" ")} (${String.format(Locale.US, "%.0f%%", rlPolicy.historicalWinRatePct)} WR)",
-            thesis = "${quantPrediction.headlineSummary}. Stop-loss anchored at ATR level ${fmt(technicals.stopLossLevel)} with R:R 1:${fmt(technicals.riskRewardRatio)}.",
+            thesis = "${quantPrediction.headlineSummary}. Stop-loss anchored at ATR level ${fmtPrice(technicals.stopLossLevel, quote.exchange, quote.symbol)} with R:R 1:${fmtNum(technicals.riskRewardRatio)}.",
             catalysts = quantPrediction.suggestions.filter { it.bullish == true }.map { it.title },
             riskFactors = quantPrediction.suggestions.filter { it.bullish == false }.map { it.title },
             entryExitGuidance = quantPrediction.whenToBuy,
@@ -97,7 +97,7 @@ object EnsemblePredictionAggregator {
         val allOutputs = (cloudPredictions + quantAnchor).filter { it.targetBase > 0.0 && it.targetBase.isFinite() }
         require(allOutputs.isNotEmpty()) { "No valid AI predictor outputs available to synthesize." }
 
-        val currentPrice = quote.price.coerceAtLeast(1e-7)
+        val currentPrice = quote.price.coerceAtLeast(1e-9)
 
         // Effective confidence-calibrated weights
         val rawEffectiveWeights = allOutputs.map { out ->
@@ -152,7 +152,7 @@ object EnsemblePredictionAggregator {
         val baseTargets = agentCards.map { it.targetBase }
         val minBase = baseTargets.minOrNull() ?: unifiedBase
         val maxBase = baseTargets.maxOrNull() ?: unifiedBase
-        val avgBase = baseTargets.average().coerceAtLeast(1e-7)
+        val avgBase = baseTargets.average().coerceAtLeast(1e-9)
         val spreadPct = ((maxBase - minBase) / avgBase) * 100.0
 
         val dominantVotes = max(bullVotes, max(neutralVotes, bearishVotes))
@@ -174,11 +174,11 @@ object EnsemblePredictionAggregator {
 
         val unifiedAction = when {
             consensusVerdict.startsWith("STRONG BULLISH") ->
-                "BUY / ACCUMULATE (${currencySymbol}${fmt(technicals.entryZoneLow)}–${currencySymbol}${fmt(technicals.entryZoneHigh)})"
+                "BUY / ACCUMULATE (${currencySymbol}${fmtPrice(technicals.entryZoneLow, quote.exchange, quote.symbol)}–${currencySymbol}${fmtPrice(technicals.entryZoneHigh, quote.exchange, quote.symbol)})"
             consensusVerdict == "BULLISH CONSENSUS" ->
-                "CAUTIOUS LONG / SCALE IN ABOVE ${currencySymbol}${fmt(technicals.stopLossLevel)}"
+                "CAUTIOUS LONG / SCALE IN ABOVE ${currencySymbol}${fmtPrice(technicals.stopLossLevel, quote.exchange, quote.symbol)}"
             consensusVerdict.startsWith("STRONG BEARISH") ->
-                "EXIT / AVOID LONGS (PROTECT BELOW ${currencySymbol}${fmt(technicals.stopLossLevel)})"
+                "EXIT / AVOID LONGS (PROTECT BELOW ${currencySymbol}${fmtPrice(technicals.stopLossLevel, quote.exchange, quote.symbol)})"
             consensusVerdict == "BEARISH CONSENSUS" ->
                 "TRIM EXPOSURE / HEDGE RALLIES"
             else ->
@@ -200,9 +200,9 @@ object EnsemblePredictionAggregator {
         val comparisonSummary = buildString {
             append("${cloudPredictions.size} specialist cloud AIs + Quant/RL engine compared (${bullVotes} Bullish, ${neutralVotes} Neutral, ${bearishVotes} Bearish). ")
             if (lowestAgent != null && highestAgent != null && lowestAgent.agentId != highestAgent.agentId) {
-                append("Base targets range from $currencySymbol${fmt(lowestAgent.targetBase)} (${lowestAgent.agentName}) to $currencySymbol${fmt(highestAgent.targetBase)} (${highestAgent.agentName}), a ${fmt(spreadPct)}% spread. ")
+                append("Base targets range from $currencySymbol${fmtPrice(lowestAgent.targetBase, quote.exchange, quote.symbol)} (${lowestAgent.agentName}) to $currencySymbol${fmtPrice(highestAgent.targetBase, quote.exchange, quote.symbol)} (${highestAgent.agentName}), a ${String.format(Locale.US, "%.1f", spreadPct)}% spread. ")
             }
-            append("Confidence-weighted synthesis yields $consensusVerdict at $currencySymbol${fmt(unifiedBase)} (${String.format(Locale.US, "%+.1f%%", targetDeltaPct)}) with $agreementPct% model alignment.")
+            append("Confidence-weighted synthesis yields $consensusVerdict at $currencySymbol${fmtPrice(unifiedBase, quote.exchange, quote.symbol)} (${String.format(Locale.US, "%+.1f%%", targetDeltaPct)}) with $agreementPct% model alignment.")
         }
 
         val bestShortTerm = cloudPredictions.firstOrNull { it.agentId == "tech_strategist" }?.shortTermBias
@@ -241,7 +241,7 @@ object EnsemblePredictionAggregator {
         val mergedRiskAdvice = cloudPredictions.firstOrNull { it.agentId == "risk_sentinel" }?.riskManagementAdvice
             ?.takeIf { it.isNotBlank() }
             ?: cloudPredictions.firstOrNull()?.riskManagementAdvice
-            ?: "Risk ${riskProfile.defaultRiskPerTradePct}% per trade with stop-loss near $currencySymbol${fmt(technicals.stopLossLevel)}."
+            ?: "Risk ${fmtNum(riskProfile.defaultRiskPerTradePct)}% per trade with stop-loss near $currencySymbol${fmtPrice(technicals.stopLossLevel, quote.exchange, quote.symbol)}."
 
         val stoch = quantPrediction.institutionalReport?.stochasticAndCausal
         val tailNote = if (stoch != null) {
@@ -286,5 +286,8 @@ object EnsemblePredictionAggregator {
         )
     }
 
-    private fun fmt(v: Double): String = formatAssetNumber(v)
+    private fun fmtPrice(v: Double, exchange: String, symbol: String): String =
+        formatAssetNumber(v, exchange = exchange, symbol = symbol)
+
+    private fun fmtNum(v: Double): String = String.format(Locale.US, "%.2f", v)
 }

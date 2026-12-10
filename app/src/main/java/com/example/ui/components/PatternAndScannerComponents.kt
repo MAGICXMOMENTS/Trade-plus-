@@ -191,9 +191,9 @@ fun LiveIntradayScannerSection(
                     }
                     IconButton(
                         onClick = onManualRefresh,
-                        modifier = Modifier.size(40.dp).testTag("scanner_refresh_button")
+                        modifier = Modifier.size(48.dp).testTag("scanner_refresh_button")
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Scan Now", tint = AiCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.Refresh, contentDescription = "Scan Now", tint = AiCyan, modifier = Modifier.size(20.dp))
                     }
                 }
             }
@@ -333,7 +333,7 @@ private fun IntradayScannerSetupRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "$curr${fmtNum(setup.currentPrice)}",
+                        text = "$curr${fmtNum(setup.currentPrice, setup.exchange, setup.symbol)}",
                         style = MonoNumericMedium
                     )
                     Text(
@@ -344,13 +344,13 @@ private fun IntradayScannerSetupRow(
                 }
                 IconButton(
                     onClick = onCreateStopAlert,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AddAlert,
                         contentDescription = "Set Stop Alert for ${setup.symbol}",
                         tint = RiskAmber,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -381,17 +381,17 @@ private fun IntradayScannerSetupRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "ENTRY $curr${fmtNum(setup.entryLow)}–$curr${fmtNum(setup.entryHigh)}",
+                text = "ENTRY $curr${fmtNum(setup.entryLow, setup.exchange, setup.symbol)}–$curr${fmtNum(setup.entryHigh, setup.exchange, setup.symbol)}",
                 style = MonoNumericSmall,
                 color = AiCyan
             )
             Text(
-                text = "SL $curr${fmtNum(setup.stopLossPrice)}",
+                text = "SL $curr${fmtNum(setup.stopLossPrice, setup.exchange, setup.symbol)}",
                 style = MonoNumericSmall,
                 color = BearCoral
             )
             Text(
-                text = "TP $curr${fmtNum(setup.takeProfit1)} (1:${String.format(Locale.US, "%.1f", setup.riskRewardRatio)})",
+                text = "TP $curr${fmtNum(setup.takeProfit1, setup.exchange, setup.symbol)} (1:${String.format(Locale.US, "%.1f", setup.riskRewardRatio)})",
                 style = MonoNumericSmall,
                 color = BullEmerald
             )
@@ -403,6 +403,8 @@ private fun IntradayScannerSetupRow(
 fun ChartPatternRecognitionCard(
     currency: String,
     structure: ChartStructureAnalysis,
+    exchange: String = "",
+    symbol: String = "",
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -451,7 +453,7 @@ fun ChartPatternRecognitionCard(
                             shape = RoundedCornerShape(8.dp)
                         ) {
                             Text(
-                                text = "${if (tl.isSupport) "Support" else "Resistance"}: ${tl.status} (${tl.touches} touches • $currency${fmtNum(tl.projectedCurrentPrice)})",
+                                text = "${if (tl.isSupport) "Support" else "Resistance"}: ${tl.status} (${tl.touches} touches • $currency${fmtNum(tl.projectedCurrentPrice, exchange, symbol)})",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = color,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -484,7 +486,7 @@ fun ChartPatternRecognitionCard(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     structure.patterns.forEach { pat ->
-                        RecognizedPatternRow(currency = currency, pattern = pat)
+                        RecognizedPatternRow(currency = currency, pattern = pat, exchange = exchange, symbol = symbol)
                     }
                 }
             }
@@ -505,7 +507,7 @@ fun ChartPatternRecognitionCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     structure.patternBots.forEach { bot ->
-                        PatternBotRow(currency = currency, bot = bot)
+                        PatternBotRow(currency = currency, bot = bot, exchange = exchange, symbol = symbol)
                     }
                 }
             }
@@ -516,7 +518,9 @@ fun ChartPatternRecognitionCard(
 @Composable
 private fun RecognizedPatternRow(
     currency: String,
-    pattern: RecognizedPattern
+    pattern: RecognizedPattern,
+    exchange: String = "",
+    symbol: String = ""
 ) {
     val dirColor = when (pattern.isBullish) {
         true -> BullEmerald
@@ -640,14 +644,14 @@ private fun RecognizedPatternRow(
             ) {
                 pattern.targetPrice?.let {
                     Text(
-                        text = "Measured Target: $currency${fmtNum(it)}",
+                        text = "Measured Target: $currency${fmtNum(it, exchange, symbol)}",
                         style = MonoNumericSmall,
                         color = BullEmerald
                     )
                 }
                 pattern.invalidationPrice?.let {
                     Text(
-                        text = "Invalidation: $currency${fmtNum(it)}",
+                        text = "Invalidation: $currency${fmtNum(it, exchange, symbol)}",
                         style = MonoNumericSmall,
                         color = BearCoral
                     )
@@ -660,7 +664,9 @@ private fun RecognizedPatternRow(
 @Composable
 private fun PatternBotRow(
     currency: String,
-    bot: PatternBotStatus
+    bot: PatternBotStatus,
+    exchange: String = "",
+    symbol: String = ""
 ) {
     val botColor = when (bot.isBullish) {
         true -> BullEmerald
@@ -708,17 +714,17 @@ private fun PatternBotRow(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Trig $currency${fmtNum(bot.entryPrice)}",
+                text = "Trig $currency${fmtNum(bot.entryPrice, exchange, symbol)}",
                 style = MonoNumericSmall,
                 color = AiCyan
             )
             Text(
-                text = "SL $currency${fmtNum(bot.stopLossPrice)}",
+                text = "SL $currency${fmtNum(bot.stopLossPrice, exchange, symbol)}",
                 style = MonoNumericSmall,
                 color = BearCoral
             )
             Text(
-                text = "TP $currency${fmtNum(bot.targetPrice)}",
+                text = "TP $currency${fmtNum(bot.targetPrice, exchange, symbol)}",
                 style = MonoNumericSmall,
                 color = BullEmerald
             )
@@ -726,4 +732,5 @@ private fun PatternBotRow(
     }
 }
 
-private fun fmtNum(v: Double): String = formatAssetNumber(v)
+private fun fmtNum(v: Double, exchange: String = "", symbol: String = ""): String =
+    formatAssetNumber(v, exchange = exchange, symbol = symbol)

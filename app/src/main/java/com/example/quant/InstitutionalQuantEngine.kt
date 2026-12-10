@@ -56,12 +56,12 @@ object InstitutionalQuantEngine {
 
         val n = bars.size
         val last = bars.last()
-        val price = tech.currentPrice.coerceAtLeast(1e-7)
-        val atr = tech.atr14.coerceAtLeast(price * 0.004)
-        val atrPct = ((atr / price) * 100.0).coerceIn(0.15, 25.0)
+        val price = tech.currentPrice.coerceAtLeast(1e-9)
+        val atr = tech.atr14.coerceAtLeast((price * 0.00025).coerceAtLeast(1e-8))
+        val atrPct = ((atr / price) * 100.0).coerceIn(0.02, 25.0)
 
         // 1. Fractional Differentiation (Fixed-Window d = 0.40 on log prices)
-        val logCloses = bars.map { ln(it.close.coerceAtLeast(1e-4)) }
+        val logCloses = bars.map { ln(it.close.coerceAtLeast(1e-9)) }
         val (fracSeries, fracZ, stationarityScore) = computeFractionalDiff(logCloses, d = 0.40)
 
         // 2. Microstructure, Volume-Clock Bars & Volatility-Normalized Features
@@ -158,7 +158,7 @@ object InstitutionalQuantEngine {
 
         // 8. Calibrated Triple-Barrier Probabilities
         val tpPrice = max(tech.takeProfit1, price + atr * tpMult)
-        val slPrice = min(tech.stopLossLevel, (price - atr * slMult).coerceAtLeast(1e-7))
+        val slPrice = min(tech.stopLossLevel, (price - atr * slMult).coerceAtLeast(1e-9))
         val tripleBarrier = computeTripleBarrierSummary(
             samples = sampleRows,
             calibratedUpProb = stackResult.calibratedUpProbPct,
@@ -182,6 +182,7 @@ object InstitutionalQuantEngine {
         // 10. Online Drift Detection & Human-in-the-Loop Escalation
         val driftAndEscalation = evaluateDriftAndEscalation(
             samples = sampleRows,
+            activeMask = activeMask,
             features = featureStats,
             cpcv = cpcvOutcome.report,
             stackedModels = stackResult.votes,
@@ -313,7 +314,8 @@ object InstitutionalQuantEngine {
         val vwapDivAtr = ((last.close - tech.vwap) / atr).coerceIn(-6.0, 6.0)
 
         // High-low spread/range expansion vs trailing median range
-        val recentRanges = bars.takeLast(20).map { (it.high - it.low).coerceAtLeast(1e-6) }.sorted()
+        val rangeEps = (last.close * 1e-6).coerceAtLeast(1e-9)
+        val recentRanges = bars.takeLast(20).map { (it.high - it.low).coerceAtLeast(rangeEps) }.sorted()
         val medianRange = recentRanges[recentRanges.size / 2].coerceAtLeast(atr * 0.25)
         val spreadExpansionRatio = ((last.high - last.low) / medianRange).coerceIn(0.2, 6.0)
 
@@ -327,7 +329,7 @@ object InstitutionalQuantEngine {
         val vpinImbalances = mutableListOf<Double>()
 
         for (bar in bars) {
-            val r = (bar.high - bar.low).coerceAtLeast(1e-6)
+            val r = (bar.high - bar.low).coerceAtLeast((bar.close * 1e-6).coerceAtLeast(1e-9))
             // CLV in [-1, +1] estimates intra-bar buying vs selling pressure
             val clv = (((bar.close - bar.low) - (bar.high - bar.close)) / r).coerceIn(-1.0, 1.0)
             val buyFrac = (0.5 + 0.5 * clv).coerceIn(0.05, 0.95)
@@ -352,7 +354,7 @@ object InstitutionalQuantEngine {
         var recentBuy = 0.0
         var recentSell = 0.0
         bars.takeLast(8).forEach { bar ->
-            val r = (bar.high - bar.low).coerceAtLeast(1e-6)
+            val r = (bar.high - bar.low).coerceAtLeast((bar.close * 1e-6).coerceAtLeast(1e-9))
             val clv = (((bar.close - bar.low) - (bar.high - bar.close)) / r).coerceIn(-1.0, 1.0)
             val buyFrac = (0.5 + 0.5 * clv).coerceIn(0.05, 0.95)
             val v = bar.volume.coerceAtLeast(1L).toDouble()
@@ -400,19 +402,21 @@ object InstitutionalQuantEngine {
             )
         }
 
-        // Align asset returns with benchmark returns by nearest timestamps / tail overlap
+        // Align asset returns with benchmark returns by real timestamps
         val bBars = benchmark.benchmarkBars
-        val count = min(30, min(bars.size, bBars.size)) - 1
-        val corr = if (count >= 8) {
-            val aSlice = bars.takeLast(count + 1)
-            val mSlice = bBars.takeLast(count + 1)
-            val aRet = (1..count).map { ln(aSlice[it].close.coerceAtLeast(1e-4) / aSlice[it - 1].close.coerceAtLeast(1e-4)) }
-            val mRet = (1..count).map { ln(mSlice[it].close.coerceAtLeast(1e-4) / mSlice[it - 1].close.coerceAtLeast(1e-4)) }
+        val aligned = AdvancedQuantSignalsEngine.alignBarsByTimestamp(bars, bBars, maxPairs = 40)
+        val corr = if (aligned.size >= 10) {
+            val aRet = (1 until aligned.size).map {
+                ln(aligned[it].first.close.coerceAtLeast(1e-9) / aligned[it - 1].first.close.coerceAtLeast(1e-9))
+            }
+            val mRet = (1 until aligned.size).map {
+                ln(aligned[it].second.close.coerceAtLeast(1e-9) / aligned[it - 1].second.close.coerceAtLeast(1e-9))
+            }
             pearson(aRet, mRet)
         } else 0.0
 
         val bChg = benchmark.benchmarkChangePct.takeIf { it != 0.0 } ?: run {
-            val firstClose = bBars[max(0, bBars.size - 2)].close.coerceAtLeast(1e-7)
+            val firstClose = bBars[max(0, bBars.size - 2)].close.coerceAtLeast(1e-9)
             ((bBars.last().close - firstClose) / firstClose) * 100.0
         }
 
@@ -469,12 +473,12 @@ object InstitutionalQuantEngine {
     ): Pair<MarketRegime, Int> {
         val look = min(20, bars.size)
         val slice = bars.takeLast(look)
-        val netMoveAtr = (slice.last().close - slice.first().open) / atr.coerceAtLeast(1e-4)
+        val netMoveAtr = (slice.last().close - slice.first().open) / atr.coerceAtLeast(1e-9)
         val vixPanic = (crossAsset.volatilityIndexLevel ?: 16.0) >= 27.0 ||
             (crossAsset.volatilityIndexChangePct ?: 0.0) >= 12.0
 
         val regime = when {
-            vixPanic || spreadRatio >= 2.35 || (tech.atr14 / tech.currentPrice.coerceAtLeast(1e-7)) >= 0.048 ->
+            vixPanic || spreadRatio >= 2.35 || (tech.atr14 / tech.currentPrice.coerceAtLeast(1e-9)) >= 0.048 ->
                 MarketRegime.PANIC_STRESS
             tech.adx14 >= 22.0 && tech.supertrendBullish && netMoveAtr >= 1.2 ->
                 MarketRegime.BULL_TREND
@@ -523,15 +527,15 @@ object InstitutionalQuantEngine {
 
         val out = mutableListOf<LabeledSample>()
         for (t in startIdx..endIdx) {
-            val entry = bars[t].close.coerceAtLeast(1e-7)
+            val entry = bars[t].close.coerceAtLeast(1e-9)
             val localAtr = ((bars.subList(max(0, t - 13), t + 1).maxOf { it.high } -
                 bars.subList(max(0, t - 13), t + 1).minOf { it.low }) / 4.2)
-                .coerceAtLeast(entry * 0.005)
+                .coerceAtLeast((entry * 0.0004).coerceAtLeast(1e-8))
             val upper = entry + localAtr * tpMult
-            val lower = (entry - localAtr * slMult).coerceAtLeast(1e-7)
+            val lower = (entry - localAtr * slMult).coerceAtLeast(1e-9)
 
             var label = 0
-            var rMultiple = (bars[t + horizon].close - entry) / (localAtr * slMult).coerceAtLeast(1e-4)
+            var rMultiple = (bars[t + horizon].close - entry) / (localAtr * slMult).coerceAtLeast(1e-9)
             for (step in 1..horizon) {
                 val future = bars[t + step]
                 val hitTp = future.high >= upper
@@ -578,16 +582,17 @@ object InstitutionalQuantEngine {
         val prev5 = bars[max(0, idx - 5)]
         val localAtr = ((bars.subList(max(0, idx - 13), idx + 1).maxOf { it.high } -
             bars.subList(max(0, idx - 13), idx + 1).minOf { it.low }) / 4.2)
-            .coerceAtLeast(bar.close * 0.005)
+            .coerceAtLeast((bar.close * 0.0004).coerceAtLeast(1e-8))
 
         val fracVal = fracSeries.getOrElse(idx) { 0.0 }
         val volNormMom = ((bar.close - prev5.close) / localAtr).coerceIn(-5.0, 5.0)
 
         var buyV = 0.0
         var sellV = 0.0
+        val rangeFloor = (bar.close * 1e-6).coerceAtLeast(1e-9)
         for (j in max(0, idx - 4)..idx) {
             val b = bars[j]
-            val r = (b.high - b.low).coerceAtLeast(1e-6)
+            val r = (b.high - b.low).coerceAtLeast(rangeFloor)
             val clv = (((b.close - b.low) - (b.high - b.close)) / r).coerceIn(-1.0, 1.0)
             val bf = 0.5 + 0.5 * clv
             val v = b.volume.coerceAtLeast(1L).toDouble()
@@ -596,11 +601,35 @@ object InstitutionalQuantEngine {
         }
         val flowImb = ((buyV - sellV) / (buyV + sellV).coerceAtLeast(1.0)).coerceIn(-1.0, 1.0)
 
-        val vwapRef = tech.vwapSeries.getOrNull(idx) ?: tech.vwap
+        // Causal VWAP & RSI lookup strictly bound to bars[0..idx] (never future tech.vwap/rsi14)
+        val hasMatchingSeries = tech.vwapSeries.size == bars.size && tech.rsiSeries.size == bars.size
+        val vwapRef = (if (hasMatchingSeries) tech.vwapSeries.getOrNull(idx) else null) ?: run {
+            var tpv = 0.0
+            var volSum = 0.0
+            for (j in max(0, idx - 19)..idx) {
+                val b = bars[j]
+                val tp = (b.high + b.low + b.close) / 3.0
+                val v = b.volume.coerceAtLeast(1L).toDouble()
+                tpv += tp * v
+                volSum += v
+            }
+            tpv / volSum.coerceAtLeast(1.0)
+        }
         val vwapDiv = ((bar.close - vwapRef) / localAtr).coerceIn(-5.0, 5.0)
-        val rsiCentered = (((tech.rsiSeries.getOrNull(idx) ?: tech.rsi14) - 50.0) / 25.0).coerceIn(-2.0, 2.0)
 
-        val avgRange = bars.subList(max(0, idx - 10), idx + 1).map { it.high - it.low }.average().coerceAtLeast(1e-6)
+        val rsiLocal = (if (hasMatchingSeries) tech.rsiSeries.getOrNull(idx) else null) ?: run {
+            var gains = 0.0
+            var losses = 0.0
+            val wStart = max(1, idx - 13)
+            for (j in wStart..idx) {
+                val d = bars[j].close - bars[j - 1].close
+                if (d >= 0) gains += d else losses += -d
+            }
+            if (gains + losses <= 0.0) 50.0 else (gains / (gains + losses)) * 100.0
+        }
+        val rsiCentered = ((rsiLocal - 50.0) / 25.0).coerceIn(-2.0, 2.0)
+
+        val avgRange = bars.subList(max(0, idx - 10), idx + 1).map { it.high - it.low }.average().coerceAtLeast(rangeFloor)
         val spreadShock = ((bar.high - bar.low) / avgRange).coerceIn(0.2, 4.0) - 1.0
 
         return doubleArrayOf(fracVal, volNormMom, flowImb, vwapDiv, rsiCentered, spreadShock)
@@ -648,7 +677,7 @@ object InstitutionalQuantEngine {
         var correctPreds = 0
         var brierSum = 0.0
         var baselineBrierSum = 0.0
-        val featureCorrectSums = IntArray(FEATURE_NAMES.size)
+        val featureBrierDiffSums = DoubleArray(FEATURE_NAMES.size)
 
         // Combinatorial purged evaluation across 5 sequential test blocks
         for (fold in 0 until numSplits) {
@@ -679,17 +708,17 @@ object InstitutionalQuantEngine {
                 val p = sigmoid(dot(ridge, z))
                 val predClass = if (p >= 0.5) 1.0 else 0.0
                 if (predClass == s.forwardBinaryTarget) correctPreds++
-                brierSum += (p - s.forwardBinaryTarget) * (p - s.forwardBinaryTarget)
+                val fullBrier = (p - s.forwardBinaryTarget) * (p - s.forwardBinaryTarget)
+                brierSum += fullBrier
                 baselineBrierSum += (baseRate - s.forwardBinaryTarget) * (baseRate - s.forwardBinaryTarget)
                 totalPreds++
 
-                // MDA ablation: zero-out standardized feature f and track if accuracy drops
+                // Continuous Mean Decrease Accuracy / Brier MDA ablation: track Brier degradation when zeroing feature f
                 for (f in FEATURE_NAMES.indices) {
                     val zAblated = z.copyOf().also { it[f] = 0.0 }
                     val pAbl = sigmoid(dot(ridge, zAblated))
-                    val ablCorrect = if ((if (pAbl >= 0.5) 1.0 else 0.0) == s.forwardBinaryTarget) 1 else 0
-                    val fullCorrect = if (predClass == s.forwardBinaryTarget) 1 else 0
-                    featureCorrectSums[f] += (fullCorrect - ablCorrect)
+                    val ablBrier = (pAbl - s.forwardBinaryTarget) * (pAbl - s.forwardBinaryTarget)
+                    featureBrierDiffSums[f] += (ablBrier - fullBrier)
                 }
             }
         }
@@ -701,10 +730,12 @@ object InstitutionalQuantEngine {
             (1.0 - (brierSum / baselineBrierSum)).coerceIn(-0.4, 0.6)
         } else 0.02
 
+        val meanBrier = if (totalPreds > 0) (brierSum / totalPreds).coerceAtLeast(0.05) else 0.25
         val mdaPairs = FEATURE_NAMES.mapIndexed { idx, name ->
-            // Scale MDA relative importance to 0..100 for UI + decay pruning threshold
-            val mdaRatio = if (totalPreds > 0) featureCorrectSums[idx].toDouble() / totalPreds else 0.0
-            val score = (25.0 + mdaRatio * 320.0).roundToInt().coerceIn(0, 100)
+            val relBrierGain = if (totalPreds > 0) {
+                (featureBrierDiffSums[idx] / totalPreds) / meanBrier
+            } else 0.0
+            val score = (26.0 + relBrierGain * 360.0).roundToInt().coerceIn(0, 100)
             name to score
         }
 
@@ -1074,7 +1105,7 @@ object InstitutionalQuantEngine {
         val tpFirst = ((calibratedUpProb / 100.0) * remaining).roundToInt().coerceIn(8, remaining - 8)
         val slFirst = (100 - timeoutPct - tpFirst).coerceAtLeast(5)
 
-        val rewardUnit = abs(tpPrice - currentPrice) / abs(currentPrice - slPrice).coerceAtLeast(1e-4)
+        val rewardUnit = abs(tpPrice - currentPrice) / abs(currentPrice - slPrice).coerceAtLeast((currentPrice * 1e-6).coerceAtLeast(1e-9))
         val expR = ((tpFirst / 100.0) * rewardUnit) - (slFirst / 100.0) * 1.0
 
         return TripleBarrierSummary(
@@ -1147,6 +1178,7 @@ object InstitutionalQuantEngine {
     // =========================================================================
     private fun evaluateDriftAndEscalation(
         samples: List<LabeledSample>,
+        activeMask: BooleanArray,
         features: FeatureStationarityStats,
         cpcv: CpcvValidationReport,
         stackedModels: List<BaseLearnerVote>,
@@ -1154,9 +1186,17 @@ object InstitutionalQuantEngine {
         quote: TradingViewQuote?,
         stochCausal: StochasticAndCausalProfile
     ): DriftAndEscalationStatus {
-        val recentSlice = samples.takeLast(min(12, samples.size))
-        val rollingHitPct = if (recentSlice.isNotEmpty()) {
-            val hits = recentSlice.count { it.barrierLabel >= 0 }
+        val recentCount = min(12, samples.size / 3)
+        val recentSlice = if (recentCount >= 4) samples.takeLast(recentCount) else emptyList()
+        val priorTrain = if (recentSlice.isNotEmpty()) samples.dropLast(recentSlice.size) else emptyList()
+        val rollingHitPct = if (recentSlice.size >= 4 && priorTrain.size >= 8) {
+            val stats = computeZStats(priorTrain)
+            val weights = fitRidgeWeights(priorTrain, stats, activeMask = activeMask, lambda = 6.0)
+            val hits = recentSlice.count { s ->
+                val p = sigmoid(dot(weights, standardize(s.features, stats)))
+                val pred = if (p >= 0.5) 1.0 else 0.0
+                pred == s.forwardBinaryTarget
+            }
             ((hits.toDouble() / recentSlice.size) * 100.0).roundToInt().coerceIn(15, 95)
         } else cpcv.outOfSampleHitRatePct
 
@@ -1269,7 +1309,7 @@ object InstitutionalQuantEngine {
     private fun computeZStats(samples: List<LabeledSample>): Pair<DoubleArray, DoubleArray> {
         val d = FEATURE_NAMES.size
         val mean = DoubleArray(d)
-        val std = DoubleArray(d) { 1.0 }
+        val varianceSum = DoubleArray(d)
         val m = samples.size.coerceAtLeast(1)
         for (s in samples) {
             for (i in 0 until d) mean[i] += s.features[i]
@@ -1278,11 +1318,11 @@ object InstitutionalQuantEngine {
         for (s in samples) {
             for (i in 0 until d) {
                 val diff = s.features[i] - mean[i]
-                std[i] += diff * diff
+                varianceSum[i] += diff * diff
             }
         }
-        for (i in 0 until d) {
-            std[i] = sqrt(std[i] / m).coerceAtLeast(1e-4)
+        val std = DoubleArray(d) { i ->
+            sqrt(varianceSum[i] / m).coerceAtLeast(1e-6)
         }
         return mean to std
     }

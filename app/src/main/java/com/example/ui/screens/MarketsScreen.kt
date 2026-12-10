@@ -67,6 +67,7 @@ import com.example.data.model.ChartTimeframe
 import com.example.data.model.TradingViewQuote
 import com.example.data.model.UiState
 import com.example.data.model.formatAssetNumber
+import com.example.data.model.watchlistSymbolsMatch
 import com.example.data.remote.currencyFor
 import com.example.data.remote.isIndianStock
 import com.example.ui.components.CompactPillTab
@@ -177,8 +178,8 @@ fun MarketsScreen(
     var screenerFilter by remember { mutableStateOf(TechnicalScreenerFilter.ALL) }
     var showScreenerMenu by remember { mutableStateOf(false) }
 
-    val watchlistSet = remember(watchlistUi) {
-        (watchlistUi as? UiState.Success)?.data?.map { it.symbol.uppercase() }?.toSet().orEmpty()
+    val watchlistItems = remember(watchlistUi) {
+        (watchlistUi as? UiState.Success)?.data.orEmpty()
     }
 
     val scopedPresets = remember(assetScope) {
@@ -327,7 +328,9 @@ fun MarketsScreen(
                             }
                         } else {
                             items(s.data, key = { "${it.exchange}:${it.symbol}" }) { hit ->
-                                val inWatchlist = hit.symbol.uppercase() in watchlistSet
+                                val inWatchlist = watchlistItems.any {
+                                    watchlistSymbolsMatch(it.symbol, it.exchange, hit.symbol, hit.exchange)
+                                }
                                 val isInd = isIndianStock(hit.exchange, hit.symbol)
                                 Card(
                                     colors = CardDefaults.cardColors(containerColor = TerminalSurface),
@@ -422,7 +425,7 @@ fun MarketsScreen(
                         selectedItem = workspaceTab,
                         labelFor = { tab ->
                             when (tab) {
-                                MarketsWorkspaceTab.WATCHLIST -> "Watchlist (${watchlistSet.size})"
+                                MarketsWorkspaceTab.WATCHLIST -> "Watchlist (${watchlistItems.size})"
                                 MarketsWorkspaceTab.INTRADAY -> "Intraday (${scannerTimeframe.label})"
                                 MarketsWorkspaceTab.MARKETS -> tab.label
                             }
@@ -464,7 +467,9 @@ fun MarketsScreen(
                             is UiState.Loading -> item { LoadingCard("Syncing watchlist telemetry...") }
                             is UiState.Error -> item { ErrorCard(qState.message, onRetry = { viewModel.refreshMarketData() }) }
                             is UiState.Success -> {
-                                val starred = qState.data.filter { it.symbol.uppercase() in watchlistSet }
+                                val starred = qState.data.filter { q ->
+                                    watchlistItems.any { watchlistSymbolsMatch(it.symbol, it.exchange, q.symbol, q.exchange) }
+                                }
                                 if (starred.isEmpty()) {
                                     item {
                                         Card(
@@ -732,7 +737,9 @@ fun MarketsScreen(
                                     items(filtered, key = { "${it.exchange}:${it.symbol}" }) { quote ->
                                         MarketStockCard(
                                             quote = quote,
-                                            inWatchlist = quote.symbol.uppercase() in watchlistSet,
+                                            inWatchlist = watchlistItems.any {
+                                                watchlistSymbolsMatch(it.symbol, it.exchange, quote.symbol, quote.exchange)
+                                            },
                                             onToggleWatchlist = {
                                                 viewModel.toggleWatchlist(
                                                     quote.symbol,

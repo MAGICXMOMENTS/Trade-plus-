@@ -52,7 +52,9 @@ import com.example.data.model.AlertType
 import com.example.data.model.OhlcvBar
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.TechnicalAnalysisResult
+import com.example.data.model.computePositionShares
 import com.example.data.model.formatAssetNumber
+import com.example.data.model.formatPositionShares
 import com.example.quant.StrongPredictionResult
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
@@ -75,7 +77,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 
 enum class ProDockTab(val label: String) {
     MAX_CHART("Chart Only"),
@@ -106,6 +109,7 @@ fun FullScreenTradePlannerPanel(
     technicals: TechnicalAnalysisResult,
     defaultCapital: Double,
     defaultRiskPct: Double,
+    exchange: String = "",
     onSetPriceAlert: (AlertType, Double, String) -> Unit,
     onTrackTrade: (shares: Double, entry: Double, stopLoss: Double, target: Double, riskPct: Double) -> Unit
 ) {
@@ -118,7 +122,8 @@ fun FullScreenTradePlannerPanel(
     val maxRiskCash = capital * (riskPct / 100.0)
     val riskPerShare = abs(entry - stopLoss).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
     val rewardPerShare = abs(target - entry).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
-    val shares = floor(maxRiskCash / riskPerShare).toInt().coerceAtLeast(1)
+    val shares = computePositionShares(maxRiskCash, riskPerShare)
+    val sharesFormatted = formatPositionShares(shares)
     val requiredCapital = shares * entry
     val potentialProfit = shares * rewardPerShare
     val actualRiskCash = shares * riskPerShare
@@ -209,18 +214,23 @@ fun FullScreenTradePlannerPanel(
             FilterChip(
                 selected = false,
                 onClick = {
-                    onEntryChange(formatAssetNumber(technicals.currentPrice, symbol = symbol))
-                    onStopLossChange(formatAssetNumber(technicals.stopLossLevel, symbol = symbol))
-                    onTargetChange(formatAssetNumber(technicals.takeProfit1, symbol = symbol))
+                    onEntryChange(formatAssetNumber(technicals.currentPrice, exchange = exchange, symbol = symbol))
+                    onStopLossChange(formatAssetNumber(technicals.stopLossLevel, exchange = exchange, symbol = symbol))
+                    onTargetChange(formatAssetNumber(technicals.takeProfit1, exchange = exchange, symbol = symbol))
                 },
                 label = { Text("Reset Auto ATR") }
             )
             FilterChip(
                 selected = false,
                 onClick = {
-                    val sl = if (isLong) technicals.pivotLevels.s1.coerceAtMost(entry * 0.992)
-                    else technicals.pivotLevels.r1.coerceAtLeast(entry * 1.008)
-                    onStopLossChange(formatAssetNumber(sl, symbol = symbol))
+                    val minSlGap = technicals.atr14 * 0.5
+                    val sl = if (isLong) {
+                        min(technicals.pivotLevels.s1, entry - minSlGap)
+                            .coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
+                    } else {
+                        max(technicals.pivotLevels.r1, entry + minSlGap)
+                    }
+                    onStopLossChange(formatAssetNumber(sl, exchange = exchange, symbol = symbol))
                 },
                 label = { Text(if (isLong) "S1 Pivot SL" else "R1 Pivot SL") }
             )
@@ -229,7 +239,7 @@ fun FullScreenTradePlannerPanel(
                 onClick = {
                     val dist = abs(entry - stopLoss).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
                     val tp = if (isLong) entry + dist * 2.0 else (entry - dist * 2.0).coerceAtLeast(1e-7)
-                    onTargetChange(formatAssetNumber(tp, symbol = symbol))
+                    onTargetChange(formatAssetNumber(tp, exchange = exchange, symbol = symbol))
                 },
                 label = { Text("2:1 Target") }
             )
@@ -238,7 +248,7 @@ fun FullScreenTradePlannerPanel(
                 onClick = {
                     val dist = abs(entry - stopLoss).coerceAtLeast((entry * 0.0001).coerceAtLeast(1e-7))
                     val tp = if (isLong) entry + dist * 3.0 else (entry - dist * 3.0).coerceAtLeast(1e-7)
-                    onTargetChange(formatAssetNumber(tp, symbol = symbol))
+                    onTargetChange(formatAssetNumber(tp, exchange = exchange, symbol = symbol))
                 },
                 label = { Text("3:1 Target") }
             )
@@ -300,14 +310,14 @@ fun FullScreenTradePlannerPanel(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            DockMetricTile("QTY", "$shares sh", BullEmerald, Modifier.weight(1f))
+            DockMetricTile("QTY", "$sharesFormatted sh", BullEmerald, Modifier.weight(1f))
             DockMetricTile("CAPITAL", "$currencySymbol${fmtMoney(requiredCapital)}", AiCyan, Modifier.weight(1f))
             DockMetricTile("MAX RISK", "-$currencySymbol${fmtMoney(actualRiskCash)}", BearCoral, Modifier.weight(1f))
             DockMetricTile("PROFIT", "+$currencySymbol${fmtMoney(potentialProfit)}", BullEmerald, Modifier.weight(1f))
         }
 
         Text(
-            text = "Breakeven win rate needed: ${String.format(Locale.US, "%.0f%%", breakevenWinRatePct)} • Per-share risk: $currencySymbol${formatAssetNumber(riskPerShare, symbol = symbol)}",
+            text = "Breakeven win rate needed: ${String.format(Locale.US, "%.0f%%", breakevenWinRatePct)} • Per-share risk: $currencySymbol${formatAssetNumber(riskPerShare, exchange = exchange, symbol = symbol)}",
             style = MaterialTheme.typography.labelSmall,
             color = TextSecondary
         )
@@ -322,7 +332,7 @@ fun FullScreenTradePlannerPanel(
                 },
                 border = BorderStroke(1.dp, BearCoral.copy(alpha = 0.65f)),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f).height(44.dp)
+                modifier = Modifier.weight(1f).height(48.dp)
             ) {
                 Icon(Icons.Filled.AddAlert, contentDescription = null, tint = BearCoral, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.size(4.dp))
@@ -334,17 +344,17 @@ fun FullScreenTradePlannerPanel(
                 },
                 border = BorderStroke(1.dp, BullEmerald.copy(alpha = 0.65f)),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f).height(44.dp)
+                modifier = Modifier.weight(1f).height(48.dp)
             ) {
                 Icon(Icons.Filled.AddAlert, contentDescription = null, tint = BullEmerald, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.size(4.dp))
                 Text("TP Alert", color = BullEmerald, style = MaterialTheme.typography.labelMedium)
             }
             Button(
-                onClick = { onTrackTrade(shares.toDouble(), entry, stopLoss, target, riskPct) },
+                onClick = { onTrackTrade(shares, entry, stopLoss, target, riskPct) },
                 colors = ButtonDefaults.buttonColors(containerColor = AiCyan, contentColor = ObsidianBg),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1.15f).height(44.dp).testTag("planner_track_trade_button")
+                modifier = Modifier.weight(1.15f).height(48.dp).testTag("planner_track_trade_button")
             ) {
                 Icon(Icons.Filled.AddTask, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(modifier = Modifier.size(4.dp))
@@ -360,6 +370,7 @@ fun FullScreenOrderFlowAndLevelsPanel(
     currencySymbol: String,
     technicals: TechnicalAnalysisResult,
     prediction: StrongPredictionResult,
+    exchange: String = "",
     onCreateLevelAlert: (AlertType, Double, String) -> Unit
 ) {
     val lastBar = bars.lastOrNull()
@@ -447,7 +458,7 @@ fun FullScreenOrderFlowAndLevelsPanel(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "20-Bar Range: $currencySymbol${formatAssetNumber(rangeLow, symbol = sym)} – $currencySymbol${formatAssetNumber(rangeHigh, symbol = sym)}",
+                    text = "20-Bar Range: $currencySymbol${formatAssetNumber(rangeLow, exchange = exchange, symbol = sym)} – $currencySymbol${formatAssetNumber(rangeHigh, exchange = exchange, symbol = sym)}",
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
                 )
@@ -534,7 +545,7 @@ fun FullScreenOrderFlowAndLevelsPanel(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(name, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                     Text(
-                        text = "$currencySymbol${formatAssetNumber(lvl, symbol = sym)} (${String.format(Locale.US, "%+.2f%%", distPct)})",
+                        text = "$currencySymbol${formatAssetNumber(lvl, exchange = exchange, symbol = sym)} (${String.format(Locale.US, "%+.2f%%", distPct)})",
                         style = MonoNumericSmall,
                         color = accent,
                         fontWeight = FontWeight.SemiBold
@@ -571,6 +582,7 @@ fun FullScreenQuantConfluencePanel(
     prediction: StrongPredictionResult,
     aiForecast: AiForecastResult?,
     isAiLoading: Boolean,
+    exchange: String = "",
     onRunAiVerify: () -> Unit
 ) {
     val bullCount = remember(technicals.breakdown) { technicals.breakdown.count { it.bullish == true } }
@@ -696,7 +708,8 @@ fun FullScreenQuantConfluencePanel(
             CompactMultiAiComparisonStrip(
                 forecast = aiForecast,
                 currencySymbol = currencySymbol,
-                currentPrice = currentPrice
+                currentPrice = currentPrice,
+                exchange = exchange
             )
         }
     }
@@ -708,6 +721,7 @@ fun FullScreenSignalsAndPatternsPanel(
     technicals: TechnicalAnalysisResult,
     isIntraday: Boolean,
     selectedBarIndex: Int?,
+    exchange: String = "",
     onJumpToMarkerBar: (Int) -> Unit
 ) {
     val markers = remember(technicals.tradeMarkers) { technicals.tradeMarkers.takeLast(8).reversed() }
@@ -759,14 +773,14 @@ fun FullScreenSignalsAndPatternsPanel(
                         )
                         Text(
                             text = "${dateFmt.format(Date(m.timestampSec * 1000L))} • Score ${m.score}/100" +
-                                (m.stopLossPrice?.let { " • SL $currencySymbol${formatAssetNumber(it, symbol = technicals.symbol)}" }.orEmpty()) +
-                                (m.targetPrice?.let { " • TP $currencySymbol${formatAssetNumber(it, symbol = technicals.symbol)}" }.orEmpty()),
+                                (m.stopLossPrice?.let { " • SL $currencySymbol${formatAssetNumber(it, exchange = exchange, symbol = technicals.symbol)}" }.orEmpty()) +
+                                (m.targetPrice?.let { " • TP $currencySymbol${formatAssetNumber(it, exchange = exchange, symbol = technicals.symbol)}" }.orEmpty()),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextMuted
                         )
                     }
                     Text(
-                        text = "$currencySymbol${formatAssetNumber(m.price, symbol = technicals.symbol)}",
+                        text = "$currencySymbol${formatAssetNumber(m.price, exchange = exchange, symbol = technicals.symbol)}",
                         style = MonoNumericSmall,
                         color = color,
                         fontWeight = FontWeight.Bold
@@ -861,7 +875,7 @@ private fun fmt2(v: Double): String = String.format(Locale.US, "%.2f", v)
 private fun fmtMoney(v: Double): String = when {
     v >= 1_000_000 -> String.format(Locale.US, "%.2fM", v / 1_000_000.0)
     v >= 10_000 -> String.format(Locale.US, "%.1fK", v / 1000.0)
-    else -> String.format(Locale.US, "%.0f", v)
+    else -> String.format(Locale.US, "%,.2f", v)
 }
 
 private fun fmtVolume(v: Long): String = when {

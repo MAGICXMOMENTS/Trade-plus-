@@ -30,7 +30,8 @@ object RiskAlertEvaluator {
             val quote = quotes[pos.symbol.uppercase()] ?: continue
             val livePrice = quote.price
             if (livePrice <= 0.0) continue
-            val curr = currencyFor(quote.exchange.ifBlank { pos.exchange }, pos.symbol)
+            val ex = quote.exchange.ifBlank { pos.exchange }
+            val curr = currencyFor(ex, pos.symbol)
             val cost = pos.shares * pos.avgEntryPrice
             val value = pos.shares * livePrice
             totalCost += cost
@@ -46,7 +47,7 @@ object RiskAlertEvaluator {
                         id = "pos_sl_${pos.id}",
                         symbol = pos.symbol,
                         title = "${pos.symbol} Stop-Loss Breached",
-                        detail = "Live $curr${fmt(livePrice)} fell below stop-loss $curr${fmt(pos.stopLossPrice)}. Consider capital protection exit.",
+                        detail = "Live $curr${fmtPrice(livePrice, ex, pos.symbol)} fell below stop-loss $curr${fmtPrice(pos.stopLossPrice, ex, pos.symbol)}. Consider capital protection exit.",
                         severity = AlertSeverity.CRITICAL
                     )
                 )
@@ -56,7 +57,7 @@ object RiskAlertEvaluator {
                         id = "pos_sl_near_${pos.id}",
                         symbol = pos.symbol,
                         title = "${pos.symbol} Approaching Stop-Loss",
-                        detail = "Live $curr${fmt(livePrice)} is within 2% of your $curr${fmt(pos.stopLossPrice)} stop-loss.",
+                        detail = "Live $curr${fmtPrice(livePrice, ex, pos.symbol)} is within 2% of your $curr${fmtPrice(pos.stopLossPrice, ex, pos.symbol)} stop-loss.",
                         severity = AlertSeverity.WARNING
                     )
                 )
@@ -68,7 +69,7 @@ object RiskAlertEvaluator {
                         id = "pos_tp_${pos.id}",
                         symbol = pos.symbol,
                         title = "${pos.symbol} Take-Profit Target Reached",
-                        detail = "Live $curr${fmt(livePrice)} hit target $curr${fmt(pos.takeProfitPrice)} (${fmtSigned(pnlPct)}%). Consider scaling out.",
+                        detail = "Live $curr${fmtPrice(livePrice, ex, pos.symbol)} hit target $curr${fmtPrice(pos.takeProfitPrice, ex, pos.symbol)} (${fmtSigned(pnlPct)}%). Consider scaling out.",
                         severity = AlertSeverity.INFO
                     )
                 )
@@ -80,7 +81,7 @@ object RiskAlertEvaluator {
                         id = "pos_dd_${pos.id}",
                         symbol = pos.symbol,
                         title = "${pos.symbol} Exceeds Risk Allocation",
-                        detail = "Unrealized loss ${fmtSigned(pnlPct)}% exceeds 2x max risk threshold (${fmt(pos.maxRiskPercent)}%).",
+                        detail = "Unrealized loss ${fmtSigned(pnlPct)}% exceeds 2x max risk threshold (${fmtNum(pos.maxRiskPercent)}%).",
                         severity = AlertSeverity.CRITICAL
                     )
                 )
@@ -95,7 +96,7 @@ object RiskAlertEvaluator {
                         id = "port_dd",
                         symbol = "PORTFOLIO",
                         title = "Portfolio Drawdown Limit Triggered",
-                        detail = "Portfolio unrealized return ${fmtSigned(portfolioPnlPct)}% breached your -${fmt(profile.maxPortfolioDrawdownPct)}% ceiling.",
+                        detail = "Portfolio unrealized return ${fmtSigned(portfolioPnlPct)}% breached your -${fmtNum(profile.maxPortfolioDrawdownPct)}% ceiling.",
                         severity = AlertSeverity.CRITICAL
                     )
                 )
@@ -106,7 +107,8 @@ object RiskAlertEvaluator {
             if (!rule.active) continue
             val quote = quotes[rule.symbol.uppercase()] ?: continue
             if (quote.price <= 0.0) continue
-            val curr = currencyFor(quote.exchange, rule.symbol)
+            val ex = quote.exchange
+            val curr = currencyFor(ex, rule.symbol)
             val pos = activePositions.firstOrNull { it.symbol.equals(rule.symbol, ignoreCase = true) }
 
             when (rule.alertTypeEnum()) {
@@ -115,8 +117,8 @@ object RiskAlertEvaluator {
                         TriggeredRiskAlert(
                             id = "rule_${rule.id}",
                             symbol = rule.symbol,
-                            title = "${rule.symbol} Price <= $curr${fmt(rule.thresholdValue)}",
-                            detail = "Triggered at $curr${fmt(quote.price)}. ${rule.notes}".trim(),
+                            title = "${rule.symbol} Price <= $curr${fmtPrice(rule.thresholdValue, ex, rule.symbol)}",
+                            detail = "Triggered at $curr${fmtPrice(quote.price, ex, rule.symbol)}. ${rule.notes}".trim(),
                             severity = AlertSeverity.CRITICAL
                         )
                     )
@@ -126,8 +128,8 @@ object RiskAlertEvaluator {
                         TriggeredRiskAlert(
                             id = "rule_${rule.id}",
                             symbol = rule.symbol,
-                            title = "${rule.symbol} Target >= $curr${fmt(rule.thresholdValue)}",
-                            detail = "Reached $curr${fmt(quote.price)}. ${rule.notes}".trim(),
+                            title = "${rule.symbol} Target >= $curr${fmtPrice(rule.thresholdValue, ex, rule.symbol)}",
+                            detail = "Reached $curr${fmtPrice(quote.price, ex, rule.symbol)}. ${rule.notes}".trim(),
                             severity = AlertSeverity.INFO
                         )
                     )
@@ -139,8 +141,8 @@ object RiskAlertEvaluator {
                             TriggeredRiskAlert(
                                 id = "rule_${rule.id}",
                                 symbol = rule.symbol,
-                                title = "${rule.symbol} RSI Overbought (${fmt(rsi)})",
-                                detail = "RSI crossed above ${fmt(rule.thresholdValue)}. Trim or tighten trailing stops.",
+                                title = "${rule.symbol} RSI Overbought (${fmtNum(rsi)})",
+                                detail = "RSI crossed above ${fmtNum(rule.thresholdValue)}. Trim or tighten trailing stops.",
                                 severity = AlertSeverity.WARNING
                             )
                         )
@@ -153,8 +155,8 @@ object RiskAlertEvaluator {
                             TriggeredRiskAlert(
                                 id = "rule_${rule.id}",
                                 symbol = rule.symbol,
-                                title = "${rule.symbol} RSI Oversold (${fmt(rsi)})",
-                                detail = "RSI dropped below ${fmt(rule.thresholdValue)}. Monitor for reversal entry.",
+                                title = "${rule.symbol} RSI Oversold (${fmtNum(rsi)})",
+                                detail = "RSI dropped below ${fmtNum(rule.thresholdValue)}. Monitor for reversal entry.",
                                 severity = AlertSeverity.INFO
                             )
                         )
@@ -167,8 +169,8 @@ object RiskAlertEvaluator {
                             TriggeredRiskAlert(
                                 id = "rule_${rule.id}",
                                 symbol = rule.symbol,
-                                title = "${rule.symbol} Drawdown >= ${fmt(rule.thresholdValue)}%",
-                                detail = "Current drawdown is ${fmt(dd)}% from avg entry $curr${fmt(pos.avgEntryPrice)}.",
+                                title = "${rule.symbol} Drawdown >= ${fmtNum(rule.thresholdValue)}%",
+                                detail = "Current drawdown is ${fmtNum(dd)}% from avg entry $curr${fmtPrice(pos.avgEntryPrice, ex.ifBlank { pos.exchange }, pos.symbol)}.",
                                 severity = AlertSeverity.CRITICAL
                             )
                         )
@@ -193,6 +195,9 @@ object RiskAlertEvaluator {
         return alerts.sortedBy { it.severity.ordinal }
     }
 
-    private fun fmt(v: Double): String = formatAssetNumber(v)
+    private fun fmtPrice(v: Double, exchange: String, symbol: String): String =
+        formatAssetNumber(v, exchange = exchange, symbol = symbol)
+
+    private fun fmtNum(v: Double): String = String.format(Locale.US, "%.1f", v)
     private fun fmtSigned(v: Double): String = String.format(Locale.US, "%+.2f", v)
 }

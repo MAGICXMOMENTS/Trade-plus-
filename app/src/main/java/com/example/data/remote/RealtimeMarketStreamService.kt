@@ -5,6 +5,7 @@ import com.example.data.model.AssetClass
 import com.example.data.model.ChartTimeframe
 import com.example.data.model.OhlcvBar
 import com.example.data.model.RealtimeTickUpdate
+import com.example.data.model.candleDurationSeconds
 import com.example.data.model.detectAssetClass
 import com.example.data.model.toCanonicalTvTicker
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.max
@@ -266,15 +271,34 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
         val resolvedTvTicker = tvTicker.ifBlank { toCanonicalTvTicker(symbol, exchange, assetClass) }
         val binancePair = if (assetClass == AssetClass.CRYPTO) toBinancePair(symbol, exchange) else null
 
-        var activeWs: WebSocket? = null
-        var closedByCollector = false
+        val activeWsRef = AtomicReference<WebSocket?>(null)
+        val closedByCollector = AtomicBoolean(false)
+        val isWsOpen = AtomicBoolean(false)
+        val needsReconnect = AtomicBoolean(false)
+        val preferTvFallback = AtomicBoolean(false)
+        val lastWsDataMs = AtomicLong(0L)
+        val lastWsInboundMs = AtomicLong(0L)
+        val lastConnectAttemptMs = AtomicLong(0L)
+        val reconnectAttempts = AtomicInteger(0)
+
+        fun closeCurrentWs() {
+            isWsOpen.set(false)
+            activeWsRef.getAndSet(null)?.let { old ->
+                runCatching { old.close(1000, "recycle") }
+                runCatching { old.cancel() }
+            }
+        }
 
         fun openTradingViewWs() {
-            if (closedByCollector || resolvedTvTicker.isBlank() || !resolvedTvTicker.contains(':')) return
+            if (closedByCollector.get() || resolvedTvTicker.isBlank() || !resolvedTvTicker.contains(':')) return
+            closeCurrentWs()
+            lastConnectAttemptMs.set(System.currentTimeMillis())
+
             val suffix = UUID.randomUUID().toString().replace("-", "").take(10)
             val csId = "cs_$suffix"
             val qsId = "qs_$suffix"
             val tvRes = tvResolution(timeframe)
+            val useExtendedSpecFirst = assetClass == AssetClass.STOCKS
 
             val req = Request.Builder()
                 .url(TV_WS_URL)
@@ -285,30 +309,46 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
             var latestPrice = 0.0
             var latestChg: Double? = null
             var latestVol: Long? = null
+            var retriedPlainSymbol = false
+            var currentSymbolRef = "sds_sym_1"
+            var currentSeriesRef = "sds_1"
 
-            activeWs = client.newWebSocket(req, object : WebSocketListener() {
+            val createdWs = client.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (closedByCollector.get() || activeWsRef.get() !== webSocket) return
+                    isWsOpen.set(true)
+                    needsReconnect.set(false)
+                    reconnectAttempts.set(0)
+                    lastWsInboundMs.set(System.currentTimeMillis())
+
                     webSocket.send(frameTvMethod("set_auth_token", JSONArray().put("unauthorized_user_token")))
                     webSocket.send(frameTvMethod("quote_create_session", JSONArray().put(qsId)))
                     webSocket.send(frameTvMethod("quote_add_symbols", JSONArray().put(qsId).put(resolvedTvTicker)))
                     webSocket.send(frameTvMethod("chart_create_session", JSONArray().put(csId).put("")))
-                    val resolveSpec = "={\"symbol\":\"$resolvedTvTicker\",\"adjustment\":\"splits\",\"session\":\"extended\"}"
+                    val resolveSpec = if (useExtendedSpecFirst) {
+                        "={\"symbol\":\"$resolvedTvTicker\",\"adjustment\":\"splits\",\"session\":\"extended\"}"
+                    } else {
+                        resolvedTvTicker
+                    }
                     webSocket.send(
                         frameTvMethod(
                             "resolve_symbol",
-                            JSONArray().put(csId).put("sds_sym_1").put(resolveSpec)
+                            JSONArray().put(csId).put(currentSymbolRef).put(resolveSpec)
                         )
                     )
                     webSocket.send(
                         frameTvMethod(
                             "create_series",
-                            JSONArray().put(csId).put("sds_1").put("s1").put("sds_sym_1").put(tvRes).put(5)
+                            JSONArray().put(csId).put(currentSeriesRef).put("s1").put(currentSymbolRef).put(tvRes).put(5)
                         )
                     )
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (closedByCollector) return
+                    if (closedByCollector.get() || activeWsRef.get() !== webSocket) return
+                    val nowMsg = System.currentTimeMillis()
+                    lastWsInboundMs.set(nowMsg)
+
                     for (packet in parseTvPackets(text)) {
                         if (packet.startsWith("~h~")) {
                             webSocket.send(frameRawTvPacket(packet))
@@ -333,6 +373,8 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                                 if (chp != null) latestChg = chp
                                 if (vol != null) latestVol = vol
                                 if (lp != null) {
+                                    val emitTs = System.currentTimeMillis()
+                                    lastWsDataMs.set(emitTs)
                                     trySend(
                                         RealtimeTickUpdate(
                                             symbol = symbol,
@@ -342,7 +384,7 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                                             changePct = latestChg,
                                             bar = null,
                                             volume = latestVol,
-                                            timestampMs = System.currentTimeMillis(),
+                                            timestampMs = emitTs,
                                             source = "TV-WS"
                                         )
                                     )
@@ -350,12 +392,16 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                             }
                             "du", "timescale_update" -> {
                                 val obj = p.optJSONObject(1) ?: continue
-                                val sds = obj.optJSONObject("sds_1") ?: continue
+                                val sds = obj.optJSONObject(currentSeriesRef)
+                                    ?: obj.optJSONObject("sds_1")
+                                    ?: continue
                                 val arr = sds.optJSONArray("s") ?: continue
                                 val bars = LinkedHashMap<Long, OhlcvBar>()
                                 extractTvBarsInto(arr, bars)
                                 val lastBar = bars.values.maxByOrNull { it.timestampSec } ?: continue
                                 latestPrice = lastBar.close
+                                val emitTs = System.currentTimeMillis()
+                                lastWsDataMs.set(emitTs)
                                 trySend(
                                     RealtimeTickUpdate(
                                         symbol = symbol,
@@ -365,28 +411,78 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                                         changePct = latestChg,
                                         bar = lastBar,
                                         volume = latestVol ?: lastBar.volume,
-                                        timestampMs = System.currentTimeMillis(),
+                                        timestampMs = emitTs,
                                         source = "TV-WS"
                                     )
                                 )
+                            }
+                            "symbol_error", "series_error" -> {
+                                if (!retriedPlainSymbol && useExtendedSpecFirst) {
+                                    retriedPlainSymbol = true
+                                    currentSymbolRef = "sds_sym_2"
+                                    currentSeriesRef = "sds_2"
+                                    webSocket.send(
+                                        frameTvMethod(
+                                            "resolve_symbol",
+                                            JSONArray().put(csId).put(currentSymbolRef).put(resolvedTvTicker)
+                                        )
+                                    )
+                                    webSocket.send(
+                                        frameTvMethod(
+                                            "create_series",
+                                            JSONArray().put(csId).put(currentSeriesRef).put("s2").put(currentSymbolRef).put(tvRes).put(5)
+                                        )
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (activeWsRef.get() !== webSocket) return
+                    isWsOpen.set(false)
+                    runCatching { webSocket.close(1000, null) }
+                    if (!closedByCollector.get()) needsReconnect.set(true)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (activeWsRef.get() !== webSocket) return
+                    isWsOpen.set(false)
+                    if (!closedByCollector.get()) needsReconnect.set(true)
+                }
+
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.d(TAG, "TV realtime WS error ($resolvedTvTicker): ${t.message}")
+                    if (activeWsRef.get() !== webSocket) return
+                    Log.d(TAG, "TV realtime WS failure ($resolvedTvTicker): ${t.message}")
+                    isWsOpen.set(false)
+                    if (!closedByCollector.get()) needsReconnect.set(true)
                 }
             })
+            activeWsRef.set(createdWs)
         }
 
-        if (binancePair != null) {
+        fun openBinanceWs() {
+            val pair = binancePair ?: return
+            if (closedByCollector.get()) return
+            closeCurrentWs()
+            lastConnectAttemptMs.set(System.currentTimeMillis())
+
             val interval = binanceInterval(timeframe)
-            val wsUrl = "wss://stream.binance.com:9443/ws/${binancePair.lowercase(Locale.US)}@kline_$interval"
+            val wsUrl = "wss://stream.binance.com:9443/ws/${pair.lowercase(Locale.US)}@kline_$interval"
             val req = Request.Builder().url(wsUrl).build()
-            activeWs = client.newWebSocket(req, object : WebSocketListener() {
+
+            val createdWs = client.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (closedByCollector.get() || activeWsRef.get() !== webSocket) return
+                    isWsOpen.set(true)
+                    needsReconnect.set(false)
+                    reconnectAttempts.set(0)
+                    lastWsInboundMs.set(System.currentTimeMillis())
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    if (closedByCollector) return
+                    if (closedByCollector.get() || activeWsRef.get() !== webSocket) return
                     try {
                         val root = JSONObject(text)
                         val k = root.optJSONObject("k") ?: return
@@ -397,6 +493,10 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                         val c = k.optString("c").toDoubleOrNull() ?: return
                         val v = k.optString("v").toDoubleOrNull()?.toLong()?.coerceAtLeast(0L) ?: 0L
                         if (tsSec > 0L && c > 0.0) {
+                            val emitTs = System.currentTimeMillis()
+                            lastWsInboundMs.set(emitTs)
+                            lastWsDataMs.set(emitTs)
+                            reconnectAttempts.set(0)
                             trySend(
                                 RealtimeTickUpdate(
                                     symbol = symbol,
@@ -406,7 +506,7 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                                     changePct = null,
                                     bar = OhlcvBar(tsSec, o, maxOf(h, o, c), minOf(l, o, c), c, v),
                                     volume = v,
-                                    timestampMs = System.currentTimeMillis(),
+                                    timestampMs = emitTs,
                                     source = "BINANCE-WS"
                                 )
                             )
@@ -415,33 +515,79 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                     }
                 }
 
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    if (activeWsRef.get() !== webSocket) return
+                    isWsOpen.set(false)
+                    runCatching { webSocket.close(1000, null) }
+                    if (!closedByCollector.get()) needsReconnect.set(true)
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (activeWsRef.get() !== webSocket) return
+                    isWsOpen.set(false)
+                    if (!closedByCollector.get()) needsReconnect.set(true)
+                }
+
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    Log.d(TAG, "Binance WS error ($binancePair), switching to TV WS: ${t.message}")
-                    if (!closedByCollector) openTradingViewWs()
+                    if (activeWsRef.get() !== webSocket) return
+                    Log.d(TAG, "Binance WS error ($pair): ${t.message}")
+                    isWsOpen.set(false)
+                    if (!closedByCollector.get()) {
+                        if (reconnectAttempts.get() >= 1) {
+                            preferTvFallback.set(true)
+                        }
+                        needsReconnect.set(true)
+                    }
                 }
             })
-        } else {
-            openTradingViewWs()
+            activeWsRef.set(createdWs)
         }
 
-        // Low-overhead fallback quote ticker when WS hasn't pushed recently (e.g. closed market / blocked WS)
-        val pollDelayMs = when {
-            assetClass == AssetClass.CRYPTO || assetClass == AssetClass.FOREX -> 1_800L
-            timeframe.isIntraday -> 2_200L
-            else -> 4_500L
+        fun connectPrimaryStream() {
+            if (closedByCollector.get()) return
+            if (binancePair != null && !preferTvFallback.get()) {
+                openBinanceWs()
+            } else {
+                openTradingViewWs()
+            }
         }
-        var lastWsEmitMs = 0L
+
+        connectPrimaryStream()
+
+        // Responsive supervisor: handles WebSocket reconnects/watchdog + seamless REST micro-poll fallback
+        val pollDelayMs = when {
+            assetClass == AssetClass.CRYPTO || assetClass == AssetClass.FOREX -> 1_100L
+            timeframe.isIntraday -> 1_400L
+            else -> 3_000L
+        }
         try {
-            while (!closedByCollector) {
+            while (!closedByCollector.get()) {
                 delay(pollDelayMs)
-                if (closedByCollector) break
+                if (closedByCollector.get()) break
                 val now = System.currentTimeMillis()
-                // Only poll if WebSocket hasn't delivered a tick within pollDelayMs
-                if (now - lastWsEmitMs >= pollDelayMs) {
+                val attempt = reconnectAttempts.get()
+                val backoffMs = (1_500L * (1 shl attempt.coerceAtMost(3))).coerceAtMost(12_000L)
+                val silentSocketStalled = isWsOpen.get() &&
+                    (now - lastWsInboundMs.get() >= 25_000L) &&
+                    (now - lastConnectAttemptMs.get() >= 25_000L)
+                val disconnectedReady = !isWsOpen.get() &&
+                    (needsReconnect.get() || (now - lastConnectAttemptMs.get() >= backoffMs))
+
+                if (silentSocketStalled || (disconnectedReady && (now - lastConnectAttemptMs.get() >= backoffMs))) {
+                    needsReconnect.set(false)
+                    val nextAttempt = reconnectAttempts.incrementAndGet()
+                    if (binancePair != null && nextAttempt % 4 == 0) {
+                        preferTvFallback.set(!preferTvFallback.get())
+                    }
+                    connectPrimaryStream()
+                }
+
+                // Poll lightweight quote/bar fallback whenever WS is disconnected or quiet across pollDelayMs
+                if (!isWsOpen.get() || (now - lastWsDataMs.get() >= pollDelayMs)) {
                     try {
                         val polled = fallbackQuotePoll(symbol, exchange)
                         if (polled != null) {
-                            lastWsEmitMs = System.currentTimeMillis()
+                            lastWsDataMs.set(System.currentTimeMillis())
                             trySend(polled)
                         }
                     } catch (ce: CancellationException) {
@@ -451,14 +597,13 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                 }
             }
         } finally {
-            closedByCollector = true
-            activeWs?.cancel()
+            closedByCollector.set(true)
+            closeCurrentWs()
         }
 
         awaitClose {
-            closedByCollector = true
-            activeWs?.close(1000, "closed")
-            activeWs?.cancel()
+            closedByCollector.set(true)
+            closeCurrentWs()
         }
     }.flowOn(Dispatchers.IO)
 
@@ -512,17 +657,7 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
             ChartTimeframe.MAX -> "1M"
         }
 
-        fun bucketSecondsFor(tf: ChartTimeframe): Long = when (tf) {
-            ChartTimeframe.MIN1 -> 60L
-            ChartTimeframe.MIN5, ChartTimeframe.D1 -> 300L
-            ChartTimeframe.MIN15 -> 900L
-            ChartTimeframe.MIN30, ChartTimeframe.W1 -> 1_800L
-            ChartTimeframe.H1 -> 3_600L
-            ChartTimeframe.H4 -> 14_400L
-            ChartTimeframe.M1, ChartTimeframe.M3, ChartTimeframe.M6, ChartTimeframe.YTD, ChartTimeframe.Y1 -> 86_400L
-            ChartTimeframe.Y5 -> 604_800L
-            ChartTimeframe.MAX -> 2_592_000L
-        }
+        fun bucketSecondsFor(tf: ChartTimeframe): Long = candleDurationSeconds(tf)
 
         private fun requestedBarCount(tf: ChartTimeframe): Int = when (tf) {
             ChartTimeframe.MIN1 -> 180
@@ -556,40 +691,44 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
 
             val last = bars.last()
             val bucketSec = bucketSecondsFor(timeframe)
+            val lastBucket = (last.timestampSec / bucketSec) * bucketSec
             val tickBar = tick.bar
 
-            if (tickBar != null && tickBar.timestampSec > last.timestampSec + (bucketSec / 2L)) {
-                // New live candle opened
-                val normalized = OhlcvBar(
-                    timestampSec = tickBar.timestampSec,
-                    open = tickBar.open.takeIf { it > 0.0 } ?: last.close,
-                    high = maxOf(tickBar.high, tickBar.open, price),
-                    low = minOf(tickBar.low, tickBar.open, price),
-                    close = price,
-                    volume = tickBar.volume.coerceAtLeast(0L)
-                )
-                return (bars + normalized).takeLast(520) to true
-            }
+            if (tickBar != null) {
+                val tickBarBucket = (tickBar.timestampSec / bucketSec) * bucketSec
+                if (tickBarBucket > lastBucket || tickBar.timestampSec > last.timestampSec + (bucketSec / 2L)) {
+                    // New live candle opened
+                    val normalized = OhlcvBar(
+                        timestampSec = tickBar.timestampSec,
+                        open = tickBar.open.takeIf { it > 0.0 } ?: last.close,
+                        high = maxOf(tickBar.high, tickBar.open, price),
+                        low = minOf(tickBar.low, tickBar.open, price),
+                        close = price,
+                        volume = tickBar.volume.coerceAtLeast(0L)
+                    )
+                    return (bars + normalized).takeLast(520) to true
+                }
 
-            if (tickBar != null && abs(tickBar.timestampSec - last.timestampSec) <= bucketSec) {
-                // Patch current active candle with exact streaming OHLCV
-                val updated = last.copy(
-                    high = maxOf(last.high, tickBar.high, price),
-                    low = minOf(last.low, tickBar.low, price),
-                    close = price,
-                    volume = max(last.volume, tickBar.volume)
-                )
-                if (updated == last) return bars to false
-                val copy = bars.toMutableList()
-                copy[copy.lastIndex] = updated
-                return copy to false
+                if (tickBarBucket == lastBucket || abs(tickBar.timestampSec - last.timestampSec) <= bucketSec) {
+                    // Patch current active candle with exact streaming OHLCV
+                    val updated = last.copy(
+                        high = maxOf(last.high, tickBar.high, price),
+                        low = minOf(last.low, tickBar.low, price),
+                        close = price,
+                        volume = max(last.volume, tickBar.volume)
+                    )
+                    if (updated == last) return bars to false
+                    val copy = bars.toMutableList()
+                    copy[copy.lastIndex] = updated
+                    return copy to false
+                }
             }
 
             // Quote-only tick (e.g., TV qsd or fast quote micro-poll): align to bucket
             val tickSec = (tick.timestampMs / 1000L)
             val alignedBucket = (tickSec / bucketSec) * bucketSec
-            val lastBucket = (last.timestampSec / bucketSec) * bucketSec
-            if (timeframe.isIntraday && alignedBucket > lastBucket && (alignedBucket - lastBucket) <= bucketSec * 2L) {
+            val maxIntraSessionGap = maxOf(bucketSec * 8L, 1_800L)
+            if (timeframe.isIntraday && alignedBucket > lastBucket && (alignedBucket - lastBucket) <= maxIntraSessionGap) {
                 val newBar = OhlcvBar(
                     timestampSec = alignedBucket,
                     open = last.close,
