@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -55,17 +56,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -180,16 +184,20 @@ fun FullScreenTradingViewTerminal(
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-    var isLandscapeMode by remember { mutableStateOf(false) }
+    val configuration = LocalConfiguration.current
+    var orientationOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val isLandscapeMode = orientationOverride ?: (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    val isCompactHeight = configuration.screenHeightDp < 480
 
-    DisposableEffect(activity, isLandscapeMode) {
-        if (activity != null) {
-            activity.requestedOrientation = if (isLandscapeMode) {
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    LaunchedEffect(activity, orientationOverride, isLandscapeMode) {
+        val act = activity ?: return@LaunchedEffect
+        runCatching {
+            act.requestedOrientation = when (orientationOverride) {
+                true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                false -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                null -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             }
-            val window = activity.window
+            val window = act.window
             if (window != null) {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 if (isLandscapeMode) {
@@ -200,10 +208,14 @@ fun FullScreenTradingViewTerminal(
                 }
             }
         }
+    }
+
+    DisposableEffect(activity) {
         onDispose {
-            if (activity != null) {
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                val window = activity.window
+            val act = activity ?: return@onDispose
+            runCatching {
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                val window = act.window
                 if (window != null) {
                     WindowCompat.getInsetsController(window, window.decorView)
                         .show(WindowInsetsCompat.Type.systemBars())
@@ -311,9 +323,9 @@ fun FullScreenTradingViewTerminal(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (isLandscapeMode) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing))
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 8.dp, vertical = if (isCompactHeight) 2.dp else 4.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 3.dp else 5.dp)
         ) {
                 // 1. TradingView Top Bar (Symbol Switcher, Quote, Direction Pill, Scale/Style, Rotate, Alert, Close)
                 Row(
@@ -377,7 +389,7 @@ fun FullScreenTradingViewTerminal(
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = { isLandscapeMode = !isLandscapeMode },
+                            onClick = { orientationOverride = !isLandscapeMode },
                             modifier = Modifier.size(48.dp).testTag("fullscreen_rotate_button")
                         ) {
                             Icon(
@@ -778,6 +790,12 @@ fun FullScreenTradingViewTerminal(
                         .fillMaxWidth()
                 ) {
                     val isWideSideBySide = maxWidth >= 680.dp
+                    val oscHeightWide = if (maxHeight < 250.dp) 56.dp else 76.dp
+                    val minSplitChartHeightWide = if (showOscillatorPane) oscHeightWide + 150.dp else 150.dp
+                    val canStretchWide = maxHeight >= minSplitChartHeightWide
+                    val oscHeightPortrait = if (maxHeight < 260.dp) 58.dp else 82.dp
+                    val minSplitChartHeightPortrait = if (showOscillatorPane) oscHeightPortrait + 155.dp else 155.dp
+                    val canStretchPortrait = maxHeight >= minSplitChartHeightPortrait
 
                     if (isWideSideBySide) {
                         Row(
@@ -787,7 +805,8 @@ fun FullScreenTradingViewTerminal(
                             Column(
                                 modifier = Modifier
                                     .weight(if (activeDockTab == ProDockTab.MAX_CHART) 1f else 0.63f)
-                                    .fillMaxHeight(),
+                                    .fillMaxHeight()
+                                    .then(if (canStretchWide) Modifier else Modifier.verticalScroll(rememberScrollState())),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 PriceCandlestickChart(
@@ -815,6 +834,7 @@ fun FullScreenTradingViewTerminal(
                                     selectedIndex = selectedChartBarIdx,
                                     onSelectedIndexChange = onSelectedChartBarIdxChange,
                                     onViewportChanged = onViewportChanged,
+                                    chartHeight = 200.dp,
                                     candleStyle = candleStyle,
                                     isLogScale = isLogScale,
                                     showVolumeBars = showVolumeBars,
@@ -860,12 +880,16 @@ fun FullScreenTradingViewTerminal(
                                     },
                                     onDrawingHintChange = { drawingHint = it },
                                     compactTerminalMode = true,
-                                    fillAvailableHeight = true,
+                                    fillAvailableHeight = canStretchWide,
                                     marketSessionStartSec = q.marketSessionStartSec,
                                     marketSessionEndSec = q.marketSessionEndSec,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
+                                    modifier = if (canStretchWide) {
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                    } else {
+                                        Modifier.fillMaxWidth()
+                                    }
                                 )
 
                                 if (showOscillatorPane) {
@@ -876,7 +900,7 @@ fun FullScreenTradingViewTerminal(
                                         visibleStartIndex = chartVisibleStart,
                                         visibleCount = chartVisibleCount,
                                         selectedIndex = selectedChartBarIdx,
-                                        paneHeight = 76.dp
+                                        paneHeight = oscHeightWide
                                     )
                                 }
                             }
@@ -921,7 +945,9 @@ fun FullScreenTradingViewTerminal(
                         }
                     } else if (activeDockTab == ProDockTab.MAX_CHART) {
                         Column(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (canStretchPortrait) Modifier else Modifier.verticalScroll(rememberScrollState())),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             PriceCandlestickChart(
@@ -949,6 +975,7 @@ fun FullScreenTradingViewTerminal(
                                 selectedIndex = selectedChartBarIdx,
                                 onSelectedIndexChange = onSelectedChartBarIdxChange,
                                 onViewportChanged = onViewportChanged,
+                                chartHeight = 220.dp,
                                 candleStyle = candleStyle,
                                 isLogScale = isLogScale,
                                 showVolumeBars = showVolumeBars,
@@ -994,12 +1021,16 @@ fun FullScreenTradingViewTerminal(
                                 },
                                 onDrawingHintChange = { drawingHint = it },
                                 compactTerminalMode = true,
-                                fillAvailableHeight = true,
+                                fillAvailableHeight = canStretchPortrait,
                                 marketSessionStartSec = q.marketSessionStartSec,
                                 marketSessionEndSec = q.marketSessionEndSec,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
+                                modifier = if (canStretchPortrait) {
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                } else {
+                                    Modifier.fillMaxWidth()
+                                }
                             )
 
                             if (showOscillatorPane) {
@@ -1010,7 +1041,7 @@ fun FullScreenTradingViewTerminal(
                                     visibleStartIndex = chartVisibleStart,
                                     visibleCount = chartVisibleCount,
                                     selectedIndex = selectedChartBarIdx,
-                                    paneHeight = 82.dp
+                                    paneHeight = oscHeightPortrait
                                 )
                             }
                         }

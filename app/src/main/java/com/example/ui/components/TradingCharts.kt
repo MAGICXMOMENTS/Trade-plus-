@@ -1003,10 +1003,11 @@ fun PriceCandlestickChart(
             ) {
                 val w = size.width
                 val h = size.height
+                if (w < 8f || h < 8f) return@Canvas
                 val plotW = w * PLOT_AREA_FRACTION
                 val candlePlotW = (plotW - projReservePx).coerceAtLeast(40f)
                 val topPad = 14f
-                val bottomPad = with(density) { 18.dp.toPx() }
+                val bottomPad = with(density) { 18.dp.toPx() }.coerceAtMost(h * 0.25f)
                 val chartBottom = (h - bottomPad).coerceAtLeast(topPad + 20f)
                 val chartH = (chartBottom - topPad).coerceAtLeast(10f)
                 val logMin = ln(minPrice.coerceAtLeast(1e-7))
@@ -1136,7 +1137,9 @@ fun PriceCandlestickChart(
                         strokeWidth = 1f,
                         pathEffect = gridEffect
                     )
-                    val labelY = (y + axisLabelPx * 0.35f).coerceIn(topPad + axisLabelPx, chartBottom)
+                    val labelMinY = topPad + axisLabelPx
+                    val labelMaxY = chartBottom.coerceAtLeast(labelMinY)
+                    val labelY = (y + axisLabelPx * 0.35f).coerceIn(labelMinY, labelMaxY)
                     drawContext.canvas.nativeCanvas.drawText(
                         formatAxisPrice(gridPrice, currencySymbol, exchangeHint, symHint),
                         plotW + 8f,
@@ -1813,9 +1816,11 @@ fun PriceCandlestickChart(
                         val showFullPill = marker.isStrong && stepX >= 10f
 
                         if (marker.isBuy) {
-                            val candleLowY = yFor(bar.low).coerceIn(topPad + 10f, chartBottom - 26f)
-                            val tipY = (candleLowY + 4f).coerceAtMost(chartBottom - 22f)
-                            val arrowBaseY = (tipY + if (marker.isStrong) 9f else 7f).coerceAtMost(chartBottom - 13f)
+                            val buyMinY = topPad + 10f
+                            val buyMaxY = (chartBottom - 26f).coerceAtLeast(buyMinY)
+                            val candleLowY = yFor(bar.low).coerceIn(buyMinY, buyMaxY)
+                            val tipY = (candleLowY + 4f).coerceAtMost((chartBottom - 22f).coerceAtLeast(buyMinY))
+                            val arrowBaseY = (tipY + if (marker.isStrong) 9f else 7f).coerceAtMost((chartBottom - 13f).coerceAtLeast(tipY + 2f))
 
                             if (marker.isStrong || isSelectedMarker) {
                                 drawLine(
@@ -1845,7 +1850,8 @@ fun PriceCandlestickChart(
                             val pillW = max(if (marker.isStrong) 22f else 18f, textW + 10f)
                             val pillH = if (marker.isStrong) 17f else 15f
                             val pillLeft = (cx - pillW / 2f).coerceIn(2f, (plotW - pillW - 2f).coerceAtLeast(2f))
-                            val pillTop = (arrowBaseY + 1f).coerceAtMost(chartBottom - pillH - 2f)
+                            val maxPillTop = (chartBottom - pillH - 2f).coerceAtLeast(topPad + 2f)
+                            val pillTop = (arrowBaseY + 1f).coerceIn(topPad + 2f, maxPillTop)
 
                             val canDrawBadge = pillLeft >= lastBuyBadgeRight + 3f || marker.isStrong || isSelectedMarker
                             if (canDrawBadge) {
@@ -1878,8 +1884,10 @@ fun PriceCandlestickChart(
                                 lastBuyBadgeRight = pillLeft + pillW
                             }
                         } else {
-                            val candleHighY = yFor(bar.high).coerceIn(topPad + 26f, chartBottom - 10f)
-                            val tipY = (candleHighY - 4f).coerceAtLeast(topPad + 22f)
+                            val sellMinY = topPad + 26f
+                            val sellMaxY = (chartBottom - 10f).coerceAtLeast(sellMinY)
+                            val candleHighY = yFor(bar.high).coerceIn(sellMinY, sellMaxY)
+                            val tipY = (candleHighY - 4f).coerceAtLeast((topPad + 22f).coerceAtMost(sellMaxY))
                             val arrowBaseY = (tipY - if (marker.isStrong) 9f else 7f).coerceAtLeast(topPad + 13f)
 
                             if (marker.isStrong || isSelectedMarker) {
@@ -1910,7 +1918,8 @@ fun PriceCandlestickChart(
                             val pillW = max(if (marker.isStrong) 22f else 18f, textW + 10f)
                             val pillH = if (marker.isStrong) 17f else 15f
                             val pillLeft = (cx - pillW / 2f).coerceIn(2f, (plotW - pillW - 2f).coerceAtLeast(2f))
-                            val pillTop = (arrowBaseY - pillH - 1f).coerceAtLeast(topPad + 2f)
+                            val maxPillTop = (chartBottom - pillH - 2f).coerceAtLeast(topPad + 2f)
+                            val pillTop = (arrowBaseY - pillH - 1f).coerceIn(topPad + 2f, maxPillTop)
 
                             val canDrawBadge = pillLeft >= lastSellBadgeRight + 3f || marker.isStrong || isSelectedMarker
                             if (canDrawBadge) {
@@ -2074,7 +2083,9 @@ fun PriceCandlestickChart(
                     }
                     if (predictedUp != null) {
                         val targetPrice = if (predictedUp) technicals.takeProfit1 else technicals.stopLossLevel
-                        val targetY = yFor(targetPrice).coerceIn(topPad + 6f, chartBottom - 6f)
+                        val targetMinY = topPad + 6f
+                        val targetMaxY = (chartBottom - 6f).coerceAtLeast(targetMinY)
+                        val targetY = yFor(targetPrice).coerceIn(targetMinY, targetMaxY)
                         val endX = (plotW - 5f).coerceAtLeast(lastX + 6f)
                         val projColor = if (predictedUp) BullEmerald else BearCoral
                         val projDash = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
@@ -2434,6 +2445,7 @@ fun OscillatorSubChart(
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
+            if (w < 8f || h < 8f) return@Canvas
             val plotW = w * PLOT_AREA_FRACTION
             val candlePlotW = (plotW - projReservePx).coerceAtLeast(40f)
             val stepX = candlePlotW / safeCount.coerceAtLeast(1)
@@ -2678,6 +2690,7 @@ fun RlEquityCurveChart(
                 val w = size.width
                 val plotW = w * PLOT_AREA_FRACTION
                 val h = size.height
+                if (w < 8f || h < 8f) return@Canvas
                 val minVal = min(strategyCurve.min(), benchmarkCurve.min())
                 val maxVal = max(strategyCurve.max(), benchmarkCurve.max())
                 val range = (maxVal - minVal).coerceAtLeast(0.5)
@@ -2698,10 +2711,12 @@ fun RlEquityCurveChart(
                 listOf(maxVal, (maxVal + minVal) / 2.0, minVal).forEach { lvl ->
                     val y = yFor(lvl)
                     val retPct = lvl - 100.0
+                    val minLblY = axisLabelPx + 2f
+                    val maxLblY = (h - 2f).coerceAtLeast(minLblY)
                     drawContext.canvas.nativeCanvas.drawText(
                         String.format(Locale.US, "%+.1f%%", retPct),
                         plotW + 8f,
-                        (y + axisLabelPx * 0.35f).coerceIn(axisLabelPx + 2f, h - 2f),
+                        (y + axisLabelPx * 0.35f).coerceIn(minLblY, maxLblY),
                         axisTextPaint
                     )
                 }
