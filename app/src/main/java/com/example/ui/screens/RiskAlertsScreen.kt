@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -70,6 +72,7 @@ import androidx.work.WorkManager
 import com.example.R
 import com.example.data.model.AlertSeverity
 import com.example.data.model.AlertType
+import com.example.data.model.ChartTimeframe
 import com.example.data.model.RiskTolerance
 import com.example.data.model.UiState
 import com.example.notifications.RiskAlertNotifier
@@ -113,7 +116,13 @@ fun RiskAlertsScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val credentialManager = remember(context) {
+        try {
+            CredentialManager.create(context)
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     val triggeredAlerts by viewModel.triggeredRiskAlerts.collectAsStateWithLifecycle()
     val rulesUi by viewModel.riskAlertsState.collectAsStateWithLifecycle()
@@ -167,12 +176,14 @@ fun RiskAlertsScreen(
     var capitalText by remember { mutableStateOf(String.format(Locale.US, "%.0f", riskProfile.accountCapital)) }
     var riskPctText by remember { mutableStateOf(String.format(Locale.US, "%.2f", riskProfile.defaultRiskPerTradePct)) }
     var maxDdText by remember { mutableStateOf(String.format(Locale.US, "%.1f", riskProfile.maxPortfolioDrawdownPct)) }
+    var preferredTimeframe by remember { mutableStateOf(ChartTimeframe.fromLabel(riskProfile.preferredTimeframe)) }
 
     LaunchedEffect(riskProfile) {
         tolerance = riskProfile.toleranceEnum()
         capitalText = String.format(Locale.US, "%.0f", riskProfile.accountCapital)
         riskPctText = String.format(Locale.US, "%.2f", riskProfile.defaultRiskPerTradePct)
         maxDdText = String.format(Locale.US, "%.1f", riskProfile.maxPortfolioDrawdownPct)
+        preferredTimeframe = ChartTimeframe.fromLabel(riskProfile.preferredTimeframe)
     }
 
     val currentUser = Firebase.auth.currentUser
@@ -565,6 +576,37 @@ fun RiskAlertsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Text(
+                            text = "Default Chart Timeframe",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                ChartTimeframe.MIN5,
+                                ChartTimeframe.MIN15,
+                                ChartTimeframe.H1,
+                                ChartTimeframe.H4,
+                                ChartTimeframe.D1,
+                                ChartTimeframe.M1,
+                                ChartTimeframe.M3,
+                                ChartTimeframe.Y1
+                            ).forEach { tf ->
+                                CompactPillTab(
+                                    label = tf.label,
+                                    selected = preferredTimeframe == tf,
+                                    onClick = { preferredTimeframe = tf },
+                                    accentColor = AiCyan,
+                                    accentContainer = AiCyanDim,
+                                    modifier = Modifier.testTag("profile_tf_${tf.label}")
+                                )
+                            }
+                        }
                         Button(
                             onClick = {
                                 val cap = capitalText.toDoubleOrNull()?.coerceIn(100.0, 1_000_000_000.0) ?: 25000.0
@@ -575,7 +617,7 @@ fun RiskAlertsScreen(
                                     accountCapital = cap,
                                     defaultRiskPerTradePct = rpt,
                                     maxPortfolioDrawdownPct = mdd,
-                                    preferredTimeframe = riskProfile.preferredTimeframe
+                                    preferredTimeframe = preferredTimeframe.label
                                 )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = AiCyan, contentColor = ObsidianBg),

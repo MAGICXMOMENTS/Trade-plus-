@@ -1,4 +1,4 @@
-name: Build TradePulse APK
+name: Build Trade Wing APK
 
 on:
   push:
@@ -76,8 +76,8 @@ jobs:
       - name: Build Debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Upload TradePulse APK
+      - name: Upload Trade Wing APK
         uses: actions/upload-artifact@v4
         with:
-          name: TradePulse-APK
+          name: TradeWing-APK
           path: app/build/outputs/apk/debug/app-debug.apk

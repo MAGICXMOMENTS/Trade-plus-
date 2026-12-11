@@ -8,7 +8,9 @@ import com.example.data.model.RiskAlertRule
 import com.example.data.model.RiskProfile
 import com.example.data.model.TradingViewQuote
 import com.example.data.model.TriggeredRiskAlert
+import com.example.data.model.findMatchingQuote
 import com.example.data.model.formatAssetNumber
+import com.example.data.model.watchlistSymbolsMatch
 import com.example.data.remote.currencyFor
 import java.util.Locale
 
@@ -27,7 +29,7 @@ object RiskAlertEvaluator {
         var totalValue = 0.0
 
         for (pos in activePositions) {
-            val quote = quotes[pos.symbol.uppercase()] ?: continue
+            val quote = findMatchingQuote(quotes, pos.symbol, pos.exchange) ?: continue
             val livePrice = quote.price
             if (livePrice <= 0.0) continue
             val ex = quote.exchange.ifBlank { pos.exchange }
@@ -105,11 +107,13 @@ object RiskAlertEvaluator {
 
         for (rule in rules) {
             if (!rule.active) continue
-            val quote = quotes[rule.symbol.uppercase()] ?: continue
+            val quote = findMatchingQuote(quotes, rule.symbol) ?: continue
             if (quote.price <= 0.0) continue
             val ex = quote.exchange
             val curr = currencyFor(ex, rule.symbol)
-            val pos = activePositions.firstOrNull { it.symbol.equals(rule.symbol, ignoreCase = true) }
+            val pos = activePositions.firstOrNull {
+                watchlistSymbolsMatch(it.symbol, it.exchange, rule.symbol, ex)
+            }
 
             when (rule.alertTypeEnum()) {
                 AlertType.STOP_LOSS -> if (quote.price <= rule.thresholdValue) {

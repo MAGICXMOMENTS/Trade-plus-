@@ -67,7 +67,8 @@ import com.example.ui.theme.TextSecondary
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    enableAutoSignIn: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -80,10 +81,15 @@ fun AuthScreen(
     }
 
     var isLoading by remember { mutableStateOf(false) }
-    var isCheckingAuto by remember { mutableStateOf(true) }
+    var isCheckingAuto by remember { mutableStateOf(enableAutoSignIn) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(enableAutoSignIn) {
+        if (!enableAutoSignIn) {
+            isCheckingAuto = false
+            return@LaunchedEffect
+        }
+        isCheckingAuto = true
         attemptAutoSignIn(
             context = context,
             credentialManager = credentialManager,
@@ -127,7 +133,7 @@ fun AuthScreen(
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.img_market_hero),
-                        contentDescription = "TradePulse Quantitative Terminal Backdrop",
+                        contentDescription = "Trade Wing Quantitative Terminal Backdrop",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )

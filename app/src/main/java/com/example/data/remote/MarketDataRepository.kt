@@ -11,8 +11,11 @@ import com.example.data.model.SymbolSearchResult
 import com.example.data.model.TechnicalAnalysisResult
 import com.example.data.model.TradingViewQuote
 import com.example.data.model.detectAssetClass
+import com.example.data.model.findMatchingQuote
 import com.example.data.model.isIndianSymbol
+import com.example.data.model.normalizeBaseTicker
 import com.example.data.model.resolveCurrencySymbol
+import com.example.data.model.symbolsMatchLoose
 import com.example.data.model.toCanonicalTvTicker
 import com.example.quant.BenchmarkSnapshot
 import com.example.quant.IntradayScannerEngine
@@ -198,15 +201,14 @@ class MarketDataRepository {
             }
 
             for (sym in clean) {
-                val baseKey = sym.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
+                val baseKey = normalizeBaseTicker(sym)
                 val prefEx = preferredExchanges[sym].orEmpty()
                     .ifBlank { preferredExchanges[baseKey].orEmpty() }
                     .ifBlank { if (sym.contains(':')) sym.substringBefore(':') else "" }
                     .uppercase()
-                if (sym !in resultMap && baseKey !in resultMap) {
-                    val cached = (if (prefEx.isNotBlank()) {
-                        quoteCache["${baseKey}_$prefEx"] ?: quoteCache["${sym}_$prefEx"]
-                    } else null) ?: quoteCache[sym] ?: quoteCache[baseKey]
+                val alreadyMatched = findMatchingQuote(resultMap, sym, prefEx)
+                if (alreadyMatched == null) {
+                    val cached = findMatchingQuote(quoteCache, sym, prefEx)
                     if (cached != null &&
                         System.currentTimeMillis() - cached.fetchedAtMs < 60_000L &&
                         (prefEx.isBlank() || cached.exchange.equals(prefEx, ignoreCase = true))
@@ -218,6 +220,7 @@ class MarketDataRepository {
                             val q = yahooApi.fallbackQuoteFromChart(chart)
                             resultMap[sym] = q
                             quoteCache[sym] = q
+                            quoteCache[baseKey] = q
                             if (q.exchange.isNotBlank()) {
                                 quoteCache["${baseKey}_${q.exchange.uppercase()}"] = q
                             }
@@ -225,8 +228,8 @@ class MarketDataRepository {
                             Log.w(TAG, "Chart quote fallback failed for $sym: ${e.message}")
                         }
                     }
-                } else if (sym !in resultMap && baseKey in resultMap) {
-                    resultMap[sym] = resultMap.getValue(baseKey)
+                } else if (sym !in resultMap) {
+                    resultMap[sym] = alreadyMatched
                 }
             }
             resultMap
@@ -305,7 +308,7 @@ class MarketDataRepository {
             parsedEx.isNotBlank() -> parsedEx
             cleanSymbol.endsWith(".NS") -> "NSE"
             cleanSymbol.endsWith(".BO") -> "BSE"
-            else -> quoteCache[cleanSymbol]?.exchange?.trim()?.uppercase().orEmpty()
+            else -> (quoteCache[cleanSymbol] ?: quoteCache[lookupSym])?.exchange?.trim()?.uppercase().orEmpty()
         }
         val initialClass = detectAssetClass(cleanSymbol, initialEx)
 
@@ -371,12 +374,11 @@ class MarketDataRepository {
 
             val fetchedQuotes = quoteDef.await()
             val rawTvQuote = fetchedQuotes.firstOrNull {
-                it.symbol.equals(lookupSym, ignoreCase = true) &&
+                symbolsMatchLoose(it.symbol, it.exchange, cleanSymbol, targetEx) &&
                     (targetEx.isBlank() || it.exchange.equals(targetEx, ignoreCase = true))
             }
                 ?: fetchedQuotes.firstOrNull {
-                    it.symbol.equals(lookupSym, ignoreCase = true) &&
-                        (targetEx.isBlank() || isIndianStock(it.exchange, it.symbol) == isIndianStock(targetEx, cleanSymbol))
+                    symbolsMatchLoose(it.symbol, it.exchange, cleanSymbol, targetEx)
                 }
                 ?: scopedCached
                 ?: yahooApi.fallbackQuoteFromChart(rawChartPayload)
@@ -395,6 +397,8 @@ class MarketDataRepository {
                 q.copy(assetClass = ac, tvTicker = ticker)
             }.also {
                 quoteCache[cleanSymbol] = it
+                quoteCache[lookupSym] = it
+                quoteCache[it.symbol.uppercase()] = it
                 if (it.exchange.isNotBlank()) {
                     quoteCache["${lookupSym}_${it.exchange.uppercase()}"] = it
                 }
@@ -484,12 +488,17 @@ class MarketDataRepository {
                 )
             }.getOrDefault(emptyList())
             val q = tvList.firstOrNull {
-                it.symbol.equals(clean, ignoreCase = true) && (prefEx.isBlank() || it.exchange.equals(prefEx, ignoreCase = true))
+                symbolsMatchLoose(it.symbol, it.exchange, clean, prefEx) &&
+                    (prefEx.isBlank() || it.exchange.equals(prefEx, ignoreCase = true))
+            } ?: tvList.firstOrNull {
+                symbolsMatchLoose(it.symbol, it.exchange, clean, prefEx)
             } ?: tvList.firstOrNull()
             if (q != null && q.price > 0.0) {
                 quoteCache[clean] = q
+                quoteCache[normalizeBaseTicker(clean)] = q
+                quoteCache[q.symbol.uppercase()] = q
                 RealtimeTickUpdate(
-                    symbol = clean,
+                    symbol = q.symbol.ifBlank { clean },
                     exchange = q.exchange.ifBlank { prefEx },
                     tvTicker = q.tvTicker.ifBlank { resolvedTicker },
                     price = q.price,
@@ -734,10 +743,9 @@ class MarketDataRepository {
         val now = System.currentTimeMillis()
         val quotesBySym = quotesMap.toMutableMap()
 
-        val needQuoteSyms = targets.map { it.first }.filter { sym ->
-            val bare = sym.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
-            bare !in quotesBySym && sym !in quotesBySym
-        }
+        val needQuoteSyms = targets.filter { (sym, ex) ->
+            findMatchingQuote(quotesBySym, sym, ex) == null
+        }.map { it.first }
         if (needQuoteSyms.isNotEmpty()) {
             val prefEx = targets.filter { it.second.isNotBlank() }.associate { it.first to it.second }
             try {
@@ -751,8 +759,9 @@ class MarketDataRepository {
                 async {
                     withTimeoutOrNull(3_200L) {
                         try {
-                            val bare = sym.substringAfter(':').removeSuffix(".NS").removeSuffix(".BO")
-                            val quote = quotesBySym[sym] ?: quotesBySym[bare] ?: quoteCache[sym] ?: quoteCache[bare]
+                            val bare = normalizeBaseTicker(sym)
+                            val quote = findMatchingQuote(quotesBySym, sym, ex)
+                                ?: findMatchingQuote(quoteCache, sym, ex)
                             val resolvedEx = ex.ifBlank { quote?.exchange.orEmpty() }
                             val cacheKey = "${sym}_${resolvedEx}_${scanTf.label}"
                             val payload = if (!forceRefresh) {

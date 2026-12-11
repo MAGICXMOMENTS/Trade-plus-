@@ -470,7 +470,7 @@ fun MarketsScreen(
                                 val starred = qState.data.filter { q ->
                                     watchlistItems.any { watchlistSymbolsMatch(it.symbol, it.exchange, q.symbol, q.exchange) }
                                 }
-                                if (starred.isEmpty()) {
+                                if (starred.isEmpty() && watchlistItems.isEmpty()) {
                                     item {
                                         Card(
                                             colors = CardDefaults.cardColors(containerColor = TerminalSurface),
@@ -506,6 +506,63 @@ fun MarketsScreen(
                                                             modifier = Modifier.testTag("quick_chip_${preset.symbol}")
                                                         )
                                                     }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else if (starred.isEmpty()) {
+                                    item {
+                                        TerminalSectionHeader(
+                                            title = "Tracked Watchlist (${watchlistItems.size})",
+                                            subtitle = "Tap any symbol to load live telemetry"
+                                        )
+                                    }
+                                    items(watchlistItems, key = { "wl_raw_${it.exchange}:${it.symbol}" }) { wl ->
+                                        Card(
+                                            colors = CardDefaults.cardColors(containerColor = TerminalSurface),
+                                            border = BorderStroke(1.dp, TerminalBorder),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { onOpenStock(wl.symbol, wl.exchange, null) }
+                                                .testTag("watchlist_fallback_${wl.symbol}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = if (wl.exchange.isNotBlank()) "${wl.symbol} • ${wl.exchange}" else wl.symbol,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        text = wl.companyName.ifBlank { "Open chart & live telemetry" },
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = TextSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        viewModel.toggleWatchlist(
+                                                            wl.symbol,
+                                                            wl.exchange,
+                                                            wl.companyName,
+                                                            wl.sector
+                                                        )
+                                                    }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Star,
+                                                        contentDescription = "Remove from watchlist",
+                                                        tint = RiskAmber
+                                                    )
                                                 }
                                             }
                                         }

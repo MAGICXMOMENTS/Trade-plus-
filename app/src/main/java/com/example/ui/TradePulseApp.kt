@@ -1,6 +1,9 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,6 +101,7 @@ import com.example.ui.components.AddRiskAlertDialog
 import com.example.ui.components.ErrorCard
 import com.example.ui.components.FullScreenTradingViewTerminal
 import com.example.ui.components.LoadingCard
+import com.example.ui.components.TradeWingSplashScreen
 import com.example.ui.screens.AiLabScreen
 import com.example.ui.screens.MarketsScreen
 import com.example.ui.screens.RiskAlertsScreen
@@ -157,62 +162,76 @@ fun TradePulseApp(
     onConsumeLaunchTarget: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     var firebaseReadiness by remember(context) {
         mutableStateOf(evaluateFirebaseReadiness(context))
     }
 
-    if (!firebaseReadiness.isReady) {
-        FirebaseSetupRequiredScreen(
-            readiness = firebaseReadiness,
-            onRetry = {
-                configureAppCheck(context, (context as? android.app.Activity)?.intent)
-                firebaseReadiness = evaluateFirebaseReadiness(context)
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (!firebaseReadiness.isReady) {
+            FirebaseSetupRequiredScreen(
+                readiness = firebaseReadiness,
+                onRetry = {
+                    configureAppCheck(context, (context as? android.app.Activity)?.intent)
+                    firebaseReadiness = evaluateFirebaseReadiness(context)
+                }
+            )
+        } else {
+            val firebaseAuth = remember(firebaseReadiness) { safeFirebaseAuth() }
+            if (firebaseAuth == null) {
+                FirebaseSetupRequiredScreen(
+                    readiness = FirebaseReadiness(
+                        isReady = false,
+                        missingItems = listOf("Firebase Authentication instance"),
+                        detailMessage = "Firebase Authentication could not be initialized."
+                    ),
+                    onRetry = {
+                        configureAppCheck(context, (context as? android.app.Activity)?.intent)
+                        firebaseReadiness = evaluateFirebaseReadiness(context)
+                    }
+                )
+            } else {
+                var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth.currentUser) }
+
+                DisposableEffect(firebaseAuth) {
+                    val listener = FirebaseAuth.AuthStateListener { auth ->
+                        currentUser = auth.currentUser
+                    }
+                    firebaseAuth.addAuthStateListener(listener)
+                    onDispose { firebaseAuth.removeAuthStateListener(listener) }
+                }
+
+                val user = currentUser
+                if (user == null) {
+                    AuthScreen(
+                        onAuthSuccess = {
+                            currentUser = safeFirebaseAuth()?.currentUser
+                        },
+                        enableAutoSignIn = !showSplash
+                    )
+                } else {
+                    val uid = user.uid
+                    key(uid) {
+                        AuthenticatedShell(
+                            currentUserId = uid,
+                            launchSymbol = launchSymbol,
+                            launchOpenAlerts = launchOpenAlerts,
+                            onConsumeLaunchTarget = onConsumeLaunchTarget
+                        )
+                    }
+                }
             }
-        )
-        return
-    }
-
-    val firebaseAuth = remember(firebaseReadiness) { safeFirebaseAuth() }
-    if (firebaseAuth == null) {
-        FirebaseSetupRequiredScreen(
-            readiness = FirebaseReadiness(
-                isReady = false,
-                missingItems = listOf("Firebase Authentication instance"),
-                detailMessage = "Firebase Authentication could not be initialized."
-            ),
-            onRetry = {
-                configureAppCheck(context, (context as? android.app.Activity)?.intent)
-                firebaseReadiness = evaluateFirebaseReadiness(context)
-            }
-        )
-        return
-    }
-
-    var currentUser by remember(firebaseAuth) { mutableStateOf(firebaseAuth.currentUser) }
-
-    DisposableEffect(firebaseAuth) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
         }
-        firebaseAuth.addAuthStateListener(listener)
-        onDispose { firebaseAuth.removeAuthStateListener(listener) }
-    }
 
-    val user = currentUser
-    if (user == null) {
-        AuthScreen(
-            onAuthSuccess = {
-                currentUser = safeFirebaseAuth()?.currentUser
-            }
-        )
-    } else {
-        val uid = user.uid
-        key(uid) {
-            AuthenticatedShell(
-                currentUserId = uid,
-                launchSymbol = launchSymbol,
-                launchOpenAlerts = launchOpenAlerts,
-                onConsumeLaunchTarget = onConsumeLaunchTarget
+        AnimatedVisibility(
+            visible = showSplash,
+            exit = fadeOut(animationSpec = tween(durationMillis = 420)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(100f)
+        ) {
+            TradeWingSplashScreen(
+                onFinished = { showSplash = false }
             )
         }
     }
@@ -270,7 +289,7 @@ private fun FirebaseSetupRequiredScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "TradePulse needs valid Firebase config before sign-in",
+                                text = "Trade Wing needs valid Firebase config before sign-in",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

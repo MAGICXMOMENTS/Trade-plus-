@@ -21,6 +21,9 @@ import com.example.data.model.TradingViewQuote
 import com.example.data.model.TriggeredRiskAlert
 import com.example.data.model.UiState
 import com.example.data.model.WatchlistStock
+import com.example.data.model.findMatchingQuote
+import com.example.data.model.normalizeBaseTicker
+import com.example.data.model.symbolsMatchLoose
 import com.example.data.model.watchlistSymbolsMatch
 import com.example.data.remote.MarketDataRepository
 import com.example.data.remote.RealtimeMarketStreamService
@@ -36,6 +39,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -174,10 +178,87 @@ class TradePulseViewModel(
     private var forecastJob: Job? = null
     private var auditJob: Job? = null
     private var marketRefreshJob: Job? = null
+    private var userManuallyChangedTimeframe = false
+    private var appliedSavedTimeframe = false
 
     init {
         refreshMarketData()
-        loadStockIntelligence("NVDA", "NASDAQ", ChartTimeframe.M3)
+        loadStockIntelligence("NVDA", "NASDAQ", _selectedTimeframe.value)
+        observeSavedTimeframePreference()
+        observeUserSymbolQuotes()
+    }
+
+    private fun observeSavedTimeframePreference() {
+        viewModelScope.launch {
+            portfolioRepo.observeRiskProfile(currentUserId)
+                .catch { error ->
+                    val fsErr = unwrapFirestoreError(error)
+                    if (fsErr == null && error is CancellationException) throw error
+                }
+                .collect { profile ->
+                    if (!appliedSavedTimeframe && !userManuallyChangedTimeframe) {
+                        appliedSavedTimeframe = true
+                        val label = profile.preferredTimeframe
+                        if (label.isNotBlank() && label in ChartTimeframe.ALL_LABELS) {
+                            val prefTf = ChartTimeframe.fromLabel(label)
+                            if (prefTf != _selectedTimeframe.value) {
+                                _selectedTimeframe.value = prefTf
+                                loadStockIntelligence(_selectedSymbol.value, _selectedExchange.value, prefTf)
+                                if (liveStreamDesired && _isLiveChartEnabled.value) {
+                                    startLiveChartStream(forceRestart = true)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    private fun observeUserSymbolQuotes() {
+        viewModelScope.launch {
+            combine(positionsState, watchlistState, riskAlertsState) { posUi, wlUi, ruleUi ->
+                val anyLoaded = posUi is UiState.Success || wlUi is UiState.Success || ruleUi is UiState.Success
+                if (!anyLoaded) return@combine emptyList<Pair<String, String>>()
+                val posPairs = (posUi as? UiState.Success)?.data.orEmpty().map { it.symbol to it.exchange }
+                val wlPairs = (wlUi as? UiState.Success)?.data.orEmpty().map { it.symbol to it.exchange }
+                val rulePairs = (ruleUi as? UiState.Success)?.data.orEmpty().map { it.symbol to "" }
+                (posPairs + wlPairs + rulePairs)
+                    .map { it.first.trim().uppercase() to it.second.trim().uppercase() }
+                    .filter { it.first.isNotBlank() }
+                    .distinctBy { "${normalizeBaseTicker(it.first)}_${it.second}" }
+            }.collectLatest { pairs ->
+                if (pairs.isEmpty()) return@collectLatest
+                marketRefreshJob?.join()
+                val currentQuotes = _liveQuoteMap.value
+                val missingPairs = pairs.filter { (sym, ex) ->
+                    findMatchingQuote(currentQuotes, sym, ex) == null
+                }
+                if (missingPairs.isNotEmpty()) {
+                    try {
+                        val prefEx = missingPairs.filter { it.second.isNotBlank() }.toMap()
+                        val fetched = marketRepo.getQuotesForSymbols(
+                            missingPairs.map { it.first }.distinct(),
+                            prefEx
+                        )
+                        if (fetched.isNotEmpty()) {
+                            _liveQuoteMap.value = _liveQuoteMap.value.toMutableMap().apply {
+                                putAll(fetched)
+                            }
+                            val currentMarket = (_marketQuotesState.value as? UiState.Success)?.data
+                            if (currentMarket != null) {
+                                val mergedMarket = (currentMarket + fetched.values)
+                                    .distinctBy { "${it.exchange.uppercase()}:${it.symbol.uppercase()}" }
+                                _marketQuotesState.value = UiState.Success(mergedMarket)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Reactive custom symbol quote sync skipped: ${e.message}")
+                    }
+                }
+            }
+        }
     }
 
     fun selectScannerTimeframe(timeframe: ChartTimeframe) {
@@ -286,17 +367,26 @@ class TradePulseViewModel(
                 }
 
                 val missing = extra.filter { sym ->
-                    val bare = sym.trim().uppercase().removeSuffix(".NS").removeSuffix(".BO")
-                    val existing = map[bare] ?: map[sym.trim().uppercase()]
-                    val prefEx = preferredExchanges[sym.uppercase()] ?: preferredExchanges[bare]
-                    existing == null || (!prefEx.isNullOrBlank() && !existing.exchange.equals(prefEx, ignoreCase = true))
+                    val bare = normalizeBaseTicker(sym)
+                    val prefEx = preferredExchanges[sym.uppercase()] ?: preferredExchanges[bare] ?: ""
+                    val existing = findMatchingQuote(map, sym, prefEx)
+                    existing == null || (prefEx.isNotBlank() && !existing.exchange.equals(prefEx, ignoreCase = true))
                 }
-                if (missing.isNotEmpty()) {
-                    map.putAll(marketRepo.getQuotesForSymbols(missing, preferredExchanges))
+                val fetchedExtraQuotes = if (missing.isNotEmpty()) {
+                    val fetched = marketRepo.getQuotesForSymbols(missing, preferredExchanges)
+                    map.putAll(fetched)
+                    fetched.values.toList()
+                } else emptyList()
+
+                val mergedOverview = if (fetchedExtraQuotes.isNotEmpty()) {
+                    (overview + fetchedExtraQuotes)
+                        .distinctBy { "${it.exchange.uppercase()}:${it.symbol.uppercase()}" }
+                } else {
+                    overview
                 }
 
                 _liveQuoteMap.value = map
-                _marketQuotesState.value = UiState.Success(overview)
+                _marketQuotesState.value = UiState.Success(mergedOverview)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -348,13 +438,16 @@ class TradePulseViewModel(
         val parsedEx = if (raw.contains(':') && exchange.isBlank()) raw.substringBefore(':') else exchange.trim().uppercase()
         val clean = raw.substringAfter(':')
         val resolvedExchange = parsedEx.ifBlank {
-            _liveQuoteMap.value[clean]?.exchange
+            findMatchingQuote(_liveQuoteMap.value, clean, parsedEx)?.exchange
                 ?: (_marketQuotesState.value as? UiState.Success)?.data
-                    ?.firstOrNull { it.symbol.equals(clean, ignoreCase = true) }
+                    ?.firstOrNull { symbolsMatchLoose(it.symbol, it.exchange, clean, parsedEx) }
                     ?.exchange
                 ?: ""
         }
-        val changedSymbol = clean != _selectedSymbol.value || resolvedExchange != _selectedExchange.value
+        val changedSymbol = !symbolsMatchLoose(clean, resolvedExchange, _selectedSymbol.value, _selectedExchange.value)
+        if (timeframe != _selectedTimeframe.value) {
+            userManuallyChangedTimeframe = true
+        }
         _selectedSymbol.value = clean
         _selectedExchange.value = resolvedExchange
         _selectedTimeframe.value = timeframe
@@ -371,6 +464,7 @@ class TradePulseViewModel(
     }
 
     fun selectTimeframe(timeframe: ChartTimeframe) {
+        userManuallyChangedTimeframe = true
         _selectedTimeframe.value = timeframe
         _selectedChartBarIdx.value = null
         _chartVisibleStart.value = 0
@@ -465,10 +559,11 @@ class TradePulseViewModel(
         val ex = _selectedExchange.value
         val tf = _selectedTimeframe.value
         val initialBundle = (_stockIntelligenceState.value as? UiState.Success)?.data
-            ?.takeIf { it.quote.symbol.equals(sym, ignoreCase = true) && it.timeframe == tf }
+            ?.takeIf { symbolsMatchLoose(it.quote.symbol, it.quote.exchange, sym, ex) && it.timeframe == tf }
         val resolvedEx = ex.ifBlank { initialBundle?.quote?.exchange.orEmpty() }
+        val matchedMapQuote = findMatchingQuote(_liveQuoteMap.value, sym, resolvedEx)
         val tvTicker = initialBundle?.quote?.tvTicker
-            ?: _liveQuoteMap.value[sym.uppercase()]?.tvTicker
+            ?: matchedMapQuote?.tvTicker
             ?: ""
         val desiredStreamKey = "${sym.uppercase()}_${resolvedEx.uppercase()}_${tf.name}_${tvTicker.uppercase()}"
 
@@ -480,7 +575,7 @@ class TradePulseViewModel(
         analyticsRecomputeJob?.cancel()
         activeStreamKey = desiredStreamKey
 
-        val baselineQuote = initialBundle?.quote ?: _liveQuoteMap.value[sym.uppercase()]
+        val baselineQuote = initialBundle?.quote ?: matchedMapQuote
         val baselinePrice = baselineQuote?.price ?: 0.0
         val baselineChgPct = baselineQuote?.changePct ?: 0.0
         val initialPrevClose = if (baselinePrice > 0.0 && (1.0 + baselineChgPct / 100.0) > 0.05) {
@@ -504,7 +599,9 @@ class TradePulseViewModel(
                     if (sym != _selectedSymbol.value || tf != _selectedTimeframe.value) return@collect
 
                     val currentBundle = (_stockIntelligenceState.value as? UiState.Success)?.data ?: return@collect
-                    if (!currentBundle.quote.symbol.equals(sym, ignoreCase = true) || currentBundle.timeframe != tf) {
+                    if (!symbolsMatchLoose(currentBundle.quote.symbol, currentBundle.quote.exchange, sym, resolvedEx) ||
+                        currentBundle.timeframe != tf
+                    ) {
                         return@collect
                     }
 
@@ -560,7 +657,7 @@ class TradePulseViewModel(
                                 if (sym == _selectedSymbol.value &&
                                     tf == _selectedTimeframe.value &&
                                     latest != null &&
-                                    latest.quote.symbol.equals(sym, ignoreCase = true)
+                                    symbolsMatchLoose(latest.quote.symbol, latest.quote.exchange, sym, resolvedEx)
                                 ) {
                                     val preservedBars = if (latest.bars.size >= recomputed.bars.size) latest.bars else recomputed.bars
                                     val latestPrice = latest.quote.price
@@ -624,7 +721,12 @@ class TradePulseViewModel(
                 val mergedBundle = if (
                     existingLive != null &&
                     !forceRefresh &&
-                    existingLive.quote.symbol.equals(bundle.quote.symbol, ignoreCase = true) &&
+                    symbolsMatchLoose(
+                        existingLive.quote.symbol,
+                        existingLive.quote.exchange,
+                        bundle.quote.symbol,
+                        bundle.quote.exchange
+                    ) &&
                     existingLive.timeframe == bundle.timeframe &&
                     existingLive.quote.fetchedAtMs > fetchStartedMs &&
                     (existingLive.bars.lastOrNull()?.timestampSec ?: 0L) >= (bundle.bars.lastOrNull()?.timestampSec ?: 0L)
@@ -644,9 +746,10 @@ class TradePulseViewModel(
                 _lastChartUpdatedMs.value = System.currentTimeMillis()
                 _liveQuoteMap.value = _liveQuoteMap.value.toMutableMap().apply {
                     put(mergedBundle.quote.symbol.uppercase(), mergedBundle.quote)
+                    put(symbol.trim().uppercase().substringAfter(':'), mergedBundle.quote)
                 }
                 if (liveStreamDesired && _isLiveChartEnabled.value &&
-                    symbol.equals(_selectedSymbol.value, ignoreCase = true) &&
+                    symbolsMatchLoose(symbol, exchange, _selectedSymbol.value, _selectedExchange.value) &&
                     timeframe == _selectedTimeframe.value
                 ) {
                     startLiveChartStream()

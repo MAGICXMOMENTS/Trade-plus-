@@ -9,6 +9,7 @@ import com.example.data.model.RiskProfile
 import com.example.data.model.RlPolicyResult
 import com.example.data.model.TechnicalAnalysisResult
 import com.example.data.model.TradingViewQuote
+import com.example.data.model.findMatchingQuote
 import com.example.data.model.formatAssetNumber
 import com.example.data.remote.currencyFor
 import com.example.data.remote.isIndianStock
@@ -528,7 +529,7 @@ class AiForecastRepository {
                 appendLine("- No open positions yet. Advise on disciplined watchlist screening and position sizing.")
             } else {
                 positions.forEach { pos ->
-                    val quote = liveQuotes[pos.symbol.uppercase()]
+                    val quote = findMatchingQuote(liveQuotes, pos.symbol, pos.exchange)
                     val posEx = quote?.exchange?.ifBlank { pos.exchange } ?: pos.exchange
                     val posCurr = currencyFor(posEx, pos.symbol)
                     val curPrice = quote?.price ?: pos.avgEntryPrice

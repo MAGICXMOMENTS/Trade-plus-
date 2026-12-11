@@ -1,0 +1,840 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Have a Trade — Fintech Loading Screen</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Plus Jakarta Sans -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        obsidian: '#090608',
+                        crimsonDeep: '#2A070B',
+                        crimsonIcon: '#D9141E',
+                        goldTrim: '#F59E0B',
+                        emeraldGlow: '#10B981',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Custom Animations & Fintech Visual Polish */
+        body {
+            background-color: #060405;
+            color: #F8FAFC;
+            overflow-x: hidden;
+        }
+
+        /* Subtle Fintech Chart Grid Background with Crimson/Gold tint */
+        .bg-fintech-grid {
+            background-size: 36px 36px;
+            background-image: 
+                linear-gradient(to right, rgba(225, 29, 72, 0.06) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(245, 158, 11, 0.04) 1px, transparent 1px);
+        }
+
+        /* Ambient Radial Glow matching the Crimson & Gold App Icon */
+        .ambient-glow {
+            background: radial-gradient(circle at 50% 42%, rgba(220, 20, 30, 0.22) 0%, rgba(245, 158, 11, 0.08) 38%, rgba(9, 6, 8, 0) 72%);
+        }
+
+        /* Wing Unfurl & Feather Animations */
+        @keyframes wingLeftUnfurl {
+            0% {
+                opacity: 0;
+                transform: translateX(18px) rotate(14deg) scale(0.82);
+            }
+            70% {
+                opacity: 1;
+                transform: translateX(-2px) rotate(-1.5deg) scale(1.02);
+            }
+            100% {
+                opacity: 1;
+                transform: translateX(0) rotate(0deg) scale(1);
+            }
+        }
+
+        @keyframes wingRightUnfurl {
+            0% {
+                opacity: 0;
+                transform: translateX(-18px) rotate(-14deg) scale(0.82);
+            }
+            70% {
+                opacity: 1;
+                transform: translateX(2px) rotate(1.5deg) scale(1.02);
+            }
+            100% {
+                opacity: 1;
+                transform: translateX(0) rotate(0deg) scale(1);
+            }
+        }
+
+        @keyframes wingHover {
+            0%, 100% {
+                transform: translateY(0px);
+            }
+            50% {
+                transform: translateY(-6px);
+            }
+        }
+
+        @keyframes emblemEntrance {
+            0% {
+                opacity: 0;
+                transform: scale(0.85) translateY(12px);
+            }
+            100% {
+                opacity: 1;
+                transform: scale(1) translateY(0);
+            }
+        }
+
+        @keyframes strikeDraw {
+            0% {
+                width: 0%;
+            }
+            100% {
+                width: 108%;
+            }
+        }
+
+        @keyframes tradePop {
+            0% {
+                opacity: 0;
+                transform: translateY(12px) scale(0.92);
+                filter: blur(5px);
+            }
+            70% {
+                opacity: 1;
+                transform: translateY(-2px) scale(1.03);
+                filter: blur(0px);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(0) scale(1);
+                filter: blur(0px);
+            }
+        }
+
+        @keyframes fadeUpSmooth {
+            0% {
+                opacity: 0;
+                transform: translateY(12px);
+            }
+            100% {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes pulseRing {
+            0% {
+                transform: scale(0.9);
+                opacity: 0.65;
+            }
+            100% {
+                transform: scale(1.42);
+                opacity: 0;
+            }
+        }
+
+        .wing-left-anim {
+            transform-origin: 120px 105px;
+            opacity: 0;
+        }
+        .wing-right-anim {
+            transform-origin: 180px 105px;
+            opacity: 0;
+        }
+
+        .animate-wing-left {
+            animation: wingLeftUnfurl 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+        .animate-wing-right {
+            animation: wingRightUnfurl 0.85s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .animate-wing-hover {
+            animation: wingHover 3.4s ease-in-out infinite;
+        }
+
+        .animate-emblem-in {
+            animation: emblemEntrance 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .animate-strike {
+            animation: strikeDraw 0.45s cubic-bezier(0.65, 0, 0.35, 1) forwards;
+        }
+
+        .animate-trade-pop {
+            animation: tradePop 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        .animate-fade-up {
+            animation: fadeUpSmooth 0.6s ease-out forwards;
+        }
+
+        .animate-pulse-ring {
+            animation: pulseRing 2.4s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+        }
+
+        /* Shimmer effect on progress bar (Gold & Crimson) */
+        .progress-shimmer {
+            background: linear-gradient(90deg, #DC2626 0%, #F59E0B 55%, #FDE68A 100%);
+            box-shadow: 0 0 16px rgba(245, 158, 11, 0.5);
+        }
+
+        /* Glossy Crimson App Icon Container matching 40954.png */
+        .app-icon-squircle {
+            position: relative;
+            overflow: hidden;
+            background: radial-gradient(circle at 50% 28%, #EF232C 0%, #C8101A 68%, #8F070E 100%);
+            box-shadow: 
+                inset 0 2px 3px rgba(255, 165, 165, 0.55),
+                inset 0 -4px 8px rgba(70, 0, 5, 0.7),
+                0 18px 38px -8px rgba(220, 20, 30, 0.55),
+                0 0 0 1.5px rgba(248, 113, 113, 0.35);
+            transform-style: preserve-3d;
+            transition: transform 0.25s ease-out, box-shadow 0.3s ease;
+        }
+
+        /* Metallic Diagonal Light Sheen Sweep across App Icon */
+        @keyframes sheenSweep {
+            0% {
+                transform: translateX(-160%) skewX(-24deg);
+            }
+            45%, 100% {
+                transform: translateX(260%) skewX(-24deg);
+            }
+        }
+
+        .icon-sheen::after {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 45%;
+            height: 100%;
+            background: linear-gradient(
+                90deg,
+                rgba(255, 255, 255, 0) 0%,
+                rgba(255, 248, 220, 0.28) 50%,
+                rgba(255, 255, 255, 0) 100%
+            );
+            animation: sheenSweep 3.8s ease-in-out infinite;
+            pointer-events: none;
+        }
+
+        /* Floating Golden Sparks */
+        @keyframes floatParticle {
+            0% {
+                transform: translateY(0) scale(0.6);
+                opacity: 0;
+            }
+            30% {
+                opacity: 0.85;
+            }
+            100% {
+                transform: translateY(-95px) scale(1.15);
+                opacity: 0;
+            }
+        }
+
+        .gold-spark {
+            position: absolute;
+            border-radius: 9999px;
+            background: radial-gradient(circle, #FDE68A 0%, #F59E0B 70%, transparent 100%);
+            pointer-events: none;
+            animation: floatParticle linear infinite;
+        }
+
+        /* Animated Background Chart Draw */
+        @keyframes chartDraw {
+            0% {
+                stroke-dashoffset: 600;
+            }
+            100% {
+                stroke-dashoffset: 0;
+            }
+        }
+
+        .animate-chart-line {
+            stroke-dasharray: 600;
+            stroke-dashoffset: 600;
+            animation: chartDraw 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        /* Phone Frame Shadow */
+        .phone-bezel {
+            box-shadow: 
+                0 0 0 1px rgba(255, 255, 255, 0.09),
+                0 25px 60px -12px rgba(0, 0, 0, 0.9),
+                0 0 45px rgba(220, 20, 30, 0.14);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center justify-between p-4 sm:p-6 selection:bg-amber-500/30 selection:text-amber-200">
+
+    <!-- Top Preview Controls Bar -->
+    <header class="w-full max-w-4xl flex flex-wrap items-center justify-between gap-3 bg-neutral-900/85 backdrop-blur-md border border-neutral-800/90 rounded-2xl px-4 py-3 z-30">
+        <div class="flex items-center gap-2.5">
+            <div class="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse"></div>
+            <span class="text-xs sm:text-sm font-semibold tracking-wide text-slate-200">Splash Screen Preview</span>
+            <span class="hidden md:inline-block text-xs text-slate-500 font-mono">| T Gives You Wings</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <!-- Emblem Badge Style Toggle (App Icon Squircle vs Floating Emblem) -->
+            <button id="btn-icon-style" type="button" onclick="toggleIconBadge()"
+                class="px-3 py-1.5 text-xs font-medium rounded-xl transition-all duration-200 bg-neutral-950 text-amber-300 border border-amber-500/30 hover:bg-neutral-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-[3px] bg-transparent border border-amber-300/60 inline-block"></span>
+                <span id="icon-style-label">App Icon Frame: Off</span>
+            </button>
+
+            <!-- View Mode Toggle -->
+            <div class="inline-flex rounded-xl bg-neutral-950 p-1 border border-neutral-800" role="group" aria-label="View Mode">
+                <button id="btn-mobile-view" type="button" onclick="setViewMode('mobile')"
+                    class="px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-200 bg-red-500/20 text-amber-200 border border-red-500/40 flex items-center gap-1.5">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <rect x="7" y="2" width="10" height="20" rx="2" stroke-width="2"/>
+                        <line x1="12" y1="18" x2="12.01" y2="18" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    Mobile
+                </button>
+                <button id="btn-full-view" type="button" onclick="setViewMode('full')"
+                    class="px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-200 text-slate-400 hover:text-slate-200 border border-transparent flex items-center gap-1.5">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"/>
+                    </svg>
+                    Fullscreen
+                </button>
+            </div>
+
+            <!-- Replay Button -->
+            <button id="btn-replay" type="button" onclick="replaySequence()"
+                class="px-3.5 py-2 text-xs font-semibold rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 active:scale-95 text-neutral-950 transition-all duration-200 shadow-lg shadow-amber-500/20 flex items-center gap-1.5">
+                <svg id="replay-icon" class="w-3.5 h-3.5 transition-transform duration-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                Replay
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Stage Container -->
+    <main class="flex-1 w-full flex items-center justify-center my-4">
+        
+        <!-- Loading Screen Frame (Switches between Mobile Device Frame & Fullscreen) -->
+        <div id="splash-container" class="relative w-full max-w-[390px] h-[760px] max-h-[82vh] bg-obsidian bg-fintech-grid rounded-[42px] border-[6px] border-neutral-800/90 phone-bezel overflow-hidden flex flex-col justify-between transition-all duration-500">
+            
+            <!-- Ambient Radial Background Light -->
+            <div class="absolute inset-0 ambient-glow pointer-events-none"></div>
+
+            <!-- Rising Golden Sparks Container -->
+            <div id="sparks-container" class="absolute inset-0 overflow-hidden pointer-events-none"></div>
+
+            <!-- Faint Animated Trading Candlestick Silhouette in Background -->
+            <svg class="absolute inset-x-0 bottom-24 w-full h-44 opacity-[0.18] pointer-events-none" viewBox="0 0 400 160" fill="none" preserveAspectRatio="none">
+                <path id="bg-chart-stroke" class="animate-chart-line" d="M0 130 L45 118 L85 124 L130 92 L175 102 L225 65 L270 76 L320 38 L365 46 L400 18" stroke="#F59E0B" stroke-width="2.5" fill="none"/>
+                <path d="M0 130 L45 118 L85 124 L130 92 L175 102 L225 65 L270 76 L320 38 L365 46 L400 18 L400 160 L0 160 Z" fill="url(#bgChartGrad)"/>
+                <defs>
+                    <linearGradient id="bgChartGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#DC2626" stop-opacity="0.55"/>
+                        <stop offset="100%" stop-color="#090608" stop-opacity="0"/>
+                    </linearGradient>
+                </defs>
+            </svg>
+
+            <!-- Floating Subtle Market Tickers in Background -->
+            <div class="absolute inset-0 overflow-hidden pointer-events-none opacity-25 select-none font-mono text-[10px] text-amber-300/80">
+                <div class="absolute top-16 left-6">NIFTY +1.84% ▲</div>
+                <div class="absolute top-28 right-7 text-red-400">ALPHA +3.12%</div>
+                <div class="absolute bottom-36 left-7 text-emerald-400">BULLISH ↗</div>
+                <div class="absolute bottom-44 right-8 text-amber-200">EXEC 12ms</div>
+            </div>
+
+            <!-- Mobile Status Bar (Visible in Mobile View) -->
+            <div id="mobile-status-bar" class="relative z-10 flex items-center justify-between px-7 pt-3.5 pb-2 text-[11px] font-semibold text-slate-300">
+                <span>9:41</span>
+                <!-- Dynamic Island Notch -->
+                <div class="w-24 h-5 bg-black rounded-full border border-neutral-800/90 flex items-center justify-end px-2">
+                    <div class="w-2 h-2 rounded-full bg-amber-400/70"></div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <svg class="w-3.5 h-3.5 text-slate-300" fill="currentColor" viewBox="0 0 24 24"><path d="M12 21L23.6 7c-.4-.3-4.9-4-11.6-4C5.3 3 .8 6.7.4 7L12 21z"/></svg>
+                    <div class="w-5 h-2.5 border border-slate-400 rounded-sm p-0.5 flex items-center">
+                        <div class="w-full h-full bg-amber-400 rounded-[1px]"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Center Brand Hero Section -->
+            <div class="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center">
+                
+                <!-- TOP WORDPLAY HEADLINE: "Have a [Tea -> Trade]" -->
+                <div class="mb-5">
+                    <div class="inline-flex items-center justify-center gap-x-2 text-2xl sm:text-[28px] font-bold tracking-tight">
+                        <span class="text-slate-200">Have a</span>
+                        
+                        <!-- Animated Word Swap Slot -->
+                        <span class="relative inline-flex items-center justify-center min-w-[92px] h-9">
+                            <!-- Stage 1: "Tea" (Warm Amber, gets crossed out) -->
+                            <span id="word-tea" class="relative inline-block text-amber-400 transition-all duration-500">
+                                Tea
+                                <!-- Animated Strikethrough Line -->
+                                <span id="tea-strike" class="absolute left-[-4%] top-1/2 -translate-y-1/2 h-[3px] w-0 bg-red-500 rounded-full shadow-[0_0_8px_rgba(239,68,68,0.9)]"></span>
+                            </span>
+
+                            <!-- Stage 2: "Trade" (Bold White & Gold/Emerald Accent, pops in) -->
+                            <span id="word-trade" class="hidden font-extrabold tracking-tight">
+                                <span class="text-white drop-shadow-[0_0_10px_rgba(251,191,36,0.45)]">T</span><span class="bg-gradient-to-r from-amber-200 via-amber-400 to-yellow-300 bg-clip-text text-transparent">rade</span>
+                            </span>
+                        </span>
+                    </div>
+                </div>
+
+                <!-- HERO EMBLEM: Exact Winged 'T' Logo from 40954.png -->
+                <div class="relative flex items-center justify-center my-2">
+                    <!-- Subtle Ambient Pulse Ring behind Emblem -->
+                    <div class="absolute w-36 h-36 rounded-[36px] border border-red-500/35 animate-pulse-ring"></div>
+                    <div class="absolute w-44 h-44 rounded-[42px] border border-amber-400/20 animate-pulse-ring" style="animation-delay: 0.8s;"></div>
+
+                    <!-- App Icon Squircle Container (Defaults to floating emblem without boxy frame) -->
+                    <div id="icon-frame-box" class="bg-transparent p-0 w-48 h-48 sm:w-52 sm:h-52 rounded-[42px] flex items-center justify-center transition-all duration-500 animate-emblem-in cursor-pointer" title="Move cursor or tap to tilt emblem">
+                        
+                        <!-- High-Precision Vector Recreation of 40954.png Winged 'T' -->
+                        <svg id="winged-t-svg" class="w-full h-full overflow-visible animate-wing-hover" viewBox="0 0 300 260" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <defs>
+                                <!-- Metallic Gold Trim Gradient -->
+                                <linearGradient id="goldTrimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#FFF3B0" />
+                                    <stop offset="28%" stop-color="#F59E0B" />
+                                    <stop offset="55%" stop-color="#FDE68A" />
+                                    <stop offset="82%" stop-color="#B45309" />
+                                    <stop offset="100%" stop-color="#FBBF24" />
+                                </linearGradient>
+
+                                <!-- Feather White-Silver Gradient -->
+                                <linearGradient id="featherWhiteGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                                    <stop offset="0%" stop-color="#FFFFFF" />
+                                    <stop offset="65%" stop-color="#F1F5F9" />
+                                    <stop offset="100%" stop-color="#CBD5E1" />
+                                </linearGradient>
+
+                                <!-- 3D Bevel White Left/Top Face -->
+                                <linearGradient id="bevelLightGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#FFFFFF" />
+                                    <stop offset="100%" stop-color="#F8FAFC" />
+                                </linearGradient>
+
+                                <!-- 3D Bevel Shaded Right/Bottom Face -->
+                                <linearGradient id="bevelShadowGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#E2E8F0" />
+                                    <stop offset="100%" stop-color="#94A3B8" />
+                                </linearGradient>
+
+                                <!-- Drop Shadow for Depth -->
+                                <filter id="emblemDropShadow" x="-15%" y="-15%" width="130%" height="135%">
+                                    <feDropShadow dx="0" dy="6" stdDeviation="5" flood-color="#3B0307" flood-opacity="0.65"/>
+                                </filter>
+                            </defs>
+
+                            <g filter="url(#emblemDropShadow)">
+                                <!-- LEFT LAYERED FEATHERED WING (4 Feathers with Gold Outer Trim) -->
+                                <g id="wing-left" class="wing-left-anim">
+                                    <!-- Feather 4 (Bottom-most inner feather) -->
+                                    <path d="M126 122 C106 124, 92 135, 82 146 C96 146, 112 138, 126 130 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="3.2" stroke-linejoin="round"/>
+                                    <!-- Feather 3 (Lower-mid feather) -->
+                                    <path d="M104 114 C80 116, 62 126, 48 136 C68 137, 88 131, 108 122 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="3.4" stroke-linejoin="round"/>
+                                    <!-- Feather 2 (Upper-mid feather) -->
+                                    <path d="M96 98 C66 96, 42 104, 24 112 C48 117, 74 115, 98 107 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="3.6" stroke-linejoin="round"/>
+                                    <!-- Feather 1 (Top sweeping primary wingtip) -->
+                                    <path d="M134 86 C112 64, 64 56, 16 32 C24 64, 52 84, 96 92 L96 86 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="4" stroke-linejoin="round"/>
+                                </g>
+
+                                <!-- RIGHT LAYERED FEATHERED WING (Symmetrical 4 Feathers with Gold Outer Trim) -->
+                                <g id="wing-right" class="wing-right-anim">
+                                    <!-- Feather 4 (Bottom-most inner feather) -->
+                                    <path d="M174 122 C194 124, 208 135, 218 146 C204 146, 188 138, 174 130 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="3.2" stroke-linejoin="round"/>
+                                    <!-- Feather 3 (Lower-mid feather) -->
+                                    <path d="M196 114 C220 116, 238 126, 252 136 C232 137, 212 131, 192 122 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="3.4" stroke-linejoin="round"/>
+                                    <!-- Feather 2 (Upper-mid feather) -->
+                                    <path d="M204 98 C234 96, 258 104, 276 112 C252 117, 226 115, 202 107 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="3.6" stroke-linejoin="round"/>
+                                    <!-- Feather 1 (Top sweeping primary wingtip) -->
+                                    <path d="M166 86 C188 64, 236 56, 284 32 C276 64, 248 84, 204 92 L204 86 Z"
+                                          fill="url(#featherWhiteGrad)" stroke="url(#goldTrimGrad)" stroke-width="4" stroke-linejoin="round"/>
+                                </g>
+
+                                <!-- CRIMSON / DARK CUTOUT GAP AROUND THE 'T' (So the T pops cleanly over the wings) -->
+                                <path id="t-cutout-bg" d="M90 82 H138 L150 94 L162 82 H210 V124 H172 V226 H128 V124 H90 Z"
+                                      fill="#090608" />
+
+                                <!-- BOLD GEOMETRIC 3D BEVELED WHITE 'T' WITH GOLD V-DIP -->
+                                <g id="center-letter-t">
+                                    <!-- Main White Body of T -->
+                                    <path d="M96 88 H139 L150 99 L161 88 H204 V118 H165 V220 H135 V118 H96 Z"
+                                          fill="url(#bevelLightGrad)" />
+
+                                    <!-- 3D Bevel Top Highlights -->
+                                    <polygon points="96,88 139,88 136,93 101,93" fill="#FFFFFF" />
+                                    <polygon points="161,88 204,88 199,93 164,93" fill="#FFFFFF" />
+
+                                    <!-- 3D Bevel Left Side Highlights -->
+                                    <polygon points="96,88 101,93 101,113 96,118" fill="#F8FAFC" />
+                                    <polygon points="135,113 140,118 140,215 135,220" fill="#F1F5F9" />
+
+                                    <!-- 3D Bevel Bottom & Right Shaded Facets -->
+                                    <polygon points="96,118 101,113 140,113 135,118" fill="url(#bevelShadowGrad)" />
+                                    <polygon points="160,113 199,113 204,118 165,118" fill="url(#bevelShadowGrad)" />
+                                    <polygon points="204,88 199,93 199,113 204,118" fill="#CBD5E1" />
+                                    <polygon points="165,118 160,113 160,215 165,220" fill="url(#bevelShadowGrad)" />
+                                    <polygon points="135,220 140,215 160,215 165,220" fill="#94A3B8" />
+
+                                    <!-- Signature Metallic Gold V-Dip Trim at Top Center of 'T' -->
+                                    <path d="M137 88 L150 101 L163 88" stroke="url(#goldTrimGrad)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+                                </g>
+                            </g>
+                        </svg>
+                    </div>
+                </div>
+
+                <!-- MAIN LOWER TAGLINE: "T gives you wings" (Echoing the Winged T Emblem) -->
+                <div id="tagline-wings" class="opacity-0 mt-5 space-y-1.5">
+                    <div class="flex items-center justify-center gap-2">
+                        <!-- Mini Inline Winged-T Accent + Bold "T gives you wings" -->
+                        <p class="text-2xl sm:text-[26px] font-extrabold tracking-tight text-white flex items-center justify-center gap-1.5">
+                            <span class="inline-flex items-center justify-center px-2 py-0.5 rounded-lg bg-gradient-to-b from-red-600 to-red-800 border border-amber-400/50 text-white shadow-[0_0_14px_rgba(245,158,11,0.35)] font-black">
+                                T
+                            </span>
+                            <span class="bg-gradient-to-r from-white via-amber-100 to-amber-300 bg-clip-text text-transparent">
+                                gives you wings
+                            </span>
+                        </p>
+                    </div>
+                    <p class="text-[11px] font-mono uppercase tracking-[0.22em] text-amber-400/75">
+                        Elevate Every Trade
+                    </p>
+                </div>
+
+            </div>
+
+            <!-- Bottom Loading Progress & Status Indicator -->
+            <div class="relative z-10 px-7 pb-8 pt-4 space-y-3">
+                
+                <!-- Status Text + Live Percentage -->
+                <div class="flex items-center justify-between text-xs font-mono">
+                    <span id="loading-status-text" class="text-slate-300 transition-opacity duration-300">
+                        Brewing market feed...
+                    </span>
+                    <span id="loading-percent" class="text-amber-400 font-bold tabular-nums">
+                        0%
+                    </span>
+                </div>
+
+                <!-- Sleek Progress Track -->
+                <div class="w-full h-1.5 bg-neutral-800/90 rounded-full overflow-hidden p-[1px] border border-neutral-700/50">
+                    <div id="progress-bar" class="h-full w-0 progress-shimmer rounded-full transition-all duration-150 ease-out"></div>
+                </div>
+
+                <!-- Security / Engine Badge -->
+                <div class="pt-2 flex items-center justify-center gap-1.5 text-[10px] text-slate-400 font-medium tracking-wider uppercase">
+                    <svg class="w-3 h-3 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/>
+                    </svg>
+                    <span>Institutional-Grade Execution</span>
+                </div>
+
+                <!-- Mobile Home Indicator Bar -->
+                <div id="mobile-home-bar" class="pt-1 flex justify-center">
+                    <div class="w-32 h-1 bg-neutral-700/80 rounded-full"></div>
+                </div>
+            </div>
+
+            <!-- Subtle Completion Overlay Toast (Appears at 100%) -->
+            <div id="ready-badge" class="pointer-events-none opacity-0 transition-all duration-500 absolute top-14 left-1/2 -translate-x-1/2 z-20 bg-amber-500/15 backdrop-blur-md border border-amber-400/40 text-amber-200 text-[11px] font-semibold px-3.5 py-1 rounded-full flex items-center gap-1.5 shadow-lg">
+                <span class="w-1.5 h-1.5 rounded-full bg-amber-400 animate-ping"></span>
+                Markets Live • Ready to Fly
+            </div>
+
+            <!-- Interactive Post-Load App Launch Preview Drawer (Slides up smoothly at 100%) -->
+            <div id="app-entry-card" class="opacity-0 translate-y-6 pointer-events-none transition-all duration-500 absolute inset-x-5 bottom-24 z-20 bg-neutral-900/90 backdrop-blur-xl border border-amber-500/30 rounded-2xl p-3.5 shadow-2xl">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 text-left">
+                        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-red-600 to-red-800 border border-amber-400/50 flex items-center justify-center font-black text-white text-sm shadow">
+                            T
+                        </div>
+                        <div>
+                            <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                                Terminal Ready
+                                <span class="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-1.5 py-0.5 rounded">+2.48%</span>
+                            </div>
+                            <p class="text-[11px] text-slate-400">Your wings are cleared for takeoff.</p>
+                        </div>
+                    </div>
+                    <button type="button" onclick="replaySequence()" class="px-3 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-neutral-950 text-xs font-bold transition-transform active:scale-95">
+                        Enter
+                    </button>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- Footer Note -->
+    <footer class="text-center text-xs text-slate-500 pb-1">
+        <span class="text-amber-400/90 font-medium">Have a Tea</span> → <span class="text-white font-semibold">Have a Trade</span> • <span class="text-red-400 font-semibold">T gives you wings</span>
+    </footer>
+
+    <script>
+        /**
+         * Splash Screen Animation Controller
+         * Orchestrates the winged 'T' emblem unfurl, the "Tea" -> "Trade" wordplay morph,
+         * the "T gives you wings" tagline reveal, and the live loading progress counter.
+         */
+        let animationTimers = [];
+        let progressInterval = null;
+        let currentView = 'mobile';
+        let showIconFrame = false;
+
+        const statusMessages = [
+            { at: 0, text: "Brewing market feed..." },
+            { at: 28, text: "Swapping tea for alpha..." },
+            { at: 55, text: "Unfurling trading wings..." },
+            { at: 82, text: "Connecting live order books..." },
+            { at: 100, text: "Ready to trade." }
+        ];
+
+        function clearAllTimers() {
+            animationTimers.forEach(id => clearTimeout(id));
+            animationTimers = [];
+            if (progressInterval) {
+                clearInterval(progressInterval);
+                progressInterval = null;
+            }
+        }
+
+        function startSplashSequence() {
+            clearAllTimers();
+
+            // DOM Elements
+            const wordTea = document.getElementById('word-tea');
+            const teaStrike = document.getElementById('tea-strike');
+            const wordTrade = document.getElementById('word-trade');
+            const taglineWings = document.getElementById('tagline-wings');
+            const progressBar = document.getElementById('progress-bar');
+            const loadingPercent = document.getElementById('loading-percent');
+            const statusText = document.getElementById('loading-status-text');
+            const readyBadge = document.getElementById('ready-badge');
+            const wingLeft = document.getElementById('wing-left');
+            const wingRight = document.getElementById('wing-right');
+            const iconBox = document.getElementById('icon-frame-box');
+            const appEntryCard = document.getElementById('app-entry-card');
+            const chartStroke = document.getElementById('bg-chart-stroke');
+
+            // 1. Reset Initial States
+            wordTea.classList.remove('hidden');
+            teaStrike.classList.remove('animate-strike');
+            teaStrike.style.width = '0%';
+
+            wordTrade.classList.add('hidden');
+            wordTrade.classList.remove('animate-trade-pop');
+
+            taglineWings.classList.remove('animate-fade-up');
+            taglineWings.style.opacity = '0';
+
+            readyBadge.classList.remove('opacity-100', 'translate-y-0');
+            readyBadge.classList.add('opacity-0', '-translate-y-2');
+
+            appEntryCard.classList.remove('opacity-100', 'translate-y-0', 'pointer-events-auto');
+            appEntryCard.classList.add('opacity-0', 'translate-y-6', 'pointer-events-none');
+
+            wingLeft.classList.remove('animate-wing-left');
+            wingRight.classList.remove('animate-wing-right');
+            wingLeft.style.opacity = '0';
+            wingRight.style.opacity = '0';
+
+            iconBox.classList.remove('animate-emblem-in');
+            chartStroke.classList.remove('animate-chart-line');
+            void iconBox.offsetWidth; // trigger reflow
+            iconBox.classList.add('animate-emblem-in');
+            chartStroke.classList.add('animate-chart-line');
+
+            progressBar.style.width = '0%';
+            loadingPercent.textContent = '0%';
+            statusText.textContent = statusMessages[0].text;
+
+            // 2. Timeline Step A (300ms): Unfurl the Gold-Trimmed White Wings behind 'T'
+            animationTimers.push(setTimeout(() => {
+                wingLeft.classList.add('animate-wing-left');
+                wingRight.classList.add('animate-wing-right');
+            }, 300));
+
+            // 3. Timeline Step B (950ms): Strike through "Tea"
+            animationTimers.push(setTimeout(() => {
+                teaStrike.classList.add('animate-strike');
+            }, 950));
+
+            // 4. Timeline Step C (1500ms): Morph "Tea" into "Trade"
+            animationTimers.push(setTimeout(() => {
+                wordTea.classList.add('hidden');
+                wordTrade.classList.remove('hidden');
+                wordTrade.classList.add('animate-trade-pop');
+            }, 1500));
+
+            // 5. Timeline Step D (1950ms): Reveal "T gives you wings"
+            animationTimers.push(setTimeout(() => {
+                taglineWings.classList.add('animate-fade-up');
+            }, 1950));
+
+            // 6. Smooth Progress Counter (0% -> 100%)
+            let progress = 0;
+            progressInterval = setInterval(() => {
+                const increment = progress < 35 ? 2 : (progress < 75 ? 3 : 2);
+                progress = Math.min(100, progress + increment);
+
+                progressBar.style.width = `${progress}%`;
+                loadingPercent.textContent = `${progress}%`;
+
+                for (let i = statusMessages.length - 1; i >= 0; i--) {
+                    if (progress >= statusMessages[i].at) {
+                        if (statusText.textContent !== statusMessages[i].text) {
+                            statusText.textContent = statusMessages[i].text;
+                        }
+                        break;
+                    }
+                }
+
+                if (progress >= 100) {
+                    clearInterval(progressInterval);
+                    progressInterval = null;
+                    readyBadge.classList.remove('opacity-0', '-translate-y-2');
+                    readyBadge.classList.add('opacity-100', 'translate-y-0');
+
+                    // Reveal the sleek post-load terminal entry card
+                    setTimeout(() => {
+                        appEntryCard.classList.remove('opacity-0', 'translate-y-6', 'pointer-events-none');
+                        appEntryCard.classList.add('opacity-100', 'translate-y-0', 'pointer-events-auto');
+                    }, 350);
+                }
+            }, 65);
+        }
+
+        function initSparks() {
+            const container = document.getElementById('sparks-container');
+            container.innerHTML = '';
+            for (let i = 0; i < 16; i++) {
+                const spark = document.createElement('div');
+                spark.className = 'gold-spark';
+                const size = (Math.random() * 3.5 + 2).toFixed(1);
+                spark.style.width = `${size}px`;
+                spark.style.height = `${size}px`;
+                spark.style.left = `${(Math.random() * 84 + 8).toFixed(1)}%`;
+                spark.style.bottom = `${(Math.random() * 35 + 15).toFixed(1)}%`;
+                spark.style.animationDuration = `${(Math.random() * 2.5 + 2.4).toFixed(2)}s`;
+                spark.style.animationDelay = `${(Math.random() * 3).toFixed(2)}s`;
+                container.appendChild(spark);
+            }
+        }
+
+        function initIconTilt() {
+            const box = document.getElementById('icon-frame-box');
+            box.addEventListener('mousemove', (e) => {
+                const rect = box.getBoundingClientRect();
+                const x = (e.clientX - rect.left) / rect.width - 0.5;
+                const y = (e.clientY - rect.top) / rect.height - 0.5;
+                box.style.transform = `perspective(500px) rotateY(${x * 16}deg) rotateX(${-y * 16}deg) scale(1.03)`;
+            });
+            box.addEventListener('mouseleave', () => {
+                box.style.transform = 'perspective(500px) rotateY(0deg) rotateX(0deg) scale(1)';
+            });
+        }
+
+        function toggleIconBadge() {
+            showIconFrame = !showIconFrame;
+            const iconBox = document.getElementById('icon-frame-box');
+            const cutoutBg = document.getElementById('t-cutout-bg');
+            const label = document.getElementById('icon-style-label');
+
+            if (showIconFrame) {
+                iconBox.classList.add('app-icon-squircle', 'icon-sheen', 'p-3', 'w-44', 'h-44', 'sm:w-48', 'sm:h-48');
+                iconBox.classList.remove('bg-transparent', 'p-0', 'w-48', 'h-48', 'sm:w-52', 'sm:h-52');
+                cutoutBg.setAttribute('fill', '#B90E17');
+                label.textContent = 'App Icon Frame: On';
+            } else {
+                iconBox.classList.remove('app-icon-squircle', 'icon-sheen', 'p-3', 'w-44', 'h-44', 'sm:w-48', 'sm:h-48');
+                iconBox.classList.add('bg-transparent', 'p-0', 'w-48', 'h-48', 'sm:w-52', 'sm:h-52');
+                cutoutBg.setAttribute('fill', '#090608');
+                label.textContent = 'App Icon Frame: Off';
+            }
+        }
+
+        function replaySequence() {
+            const icon = document.getElementById('replay-icon');
+            icon.style.transform = 'rotate(-360deg)';
+            setTimeout(() => {
+                icon.style.transition = 'none';
+                icon.style.transform = 'rotate(0deg)';
+                setTimeout(() => {
+                    icon.style.transition = 'transform 0.5s ease';
+                }, 20);
+            }, 500);
+
+            startSplashSequence();
+        }
+
+        function setViewMode(mode) {
+            currentView = mode;
+            const container = document.getElementById('splash-container');
+            const statusBar = document.getElementById('mobile-status-bar');
+            const homeBar = document.getElementById('mobile-home-bar');
+            const btnMobile = document.getElementById('btn-mobile-view');
+            const btnFull = document.getElementById('btn-full-view');
+
+            if (mode === 'mobile') {
+                container.className = "relative w-full max-w-[390px] h-[760px] max-h-[82vh] bg-obsidian bg-fintech-grid rounded-[42px] border-[6px] border-neutral-800/90 phone-bezel overflow-hidden flex flex-col justify-between transition-all duration-500";
+                statusBar.classList.remove('hidden');
+                homeBar.classList.remove('hidden');
+
+                btnMobile.className = "px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-200 bg-red-500/20 text-amber-200 border border-red-500/40 flex items-center gap-1.5";
+                btnFull.className = "px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-200 text-slate-400 hover:text-slate-200 border border-transparent flex items-center gap-1.5";
+            } else {
+                container.className = "relative w-full max-w-4xl h-[78vh] bg-obsidian bg-fintech-grid rounded-3xl border border-neutral-800/90 phone-bezel overflow-hidden flex flex-col justify-between transition-all duration-500";
+                statusBar.classList.add('hidden');
+                homeBar.classList.add('hidden');
+
+                btnFull.className = "px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-200 bg-red-500/20 text-amber-200 border border-red-500/40 flex items-center gap-1.5";
+                btnMobile.className = "px-3 py-1.5 text-xs font-medium rounded-lg transition-all duration-200 text-slate-400 hover:text-slate-200 border border-transparent flex items-center gap-1.5";
+            }
+        }
+
+        // Launch animation automatically when page loads
+        window.onload = function () {
+            initSparks();
+            initIconTilt();
+            startSplashSequence();
+        };
+    </script>
+</body>
+</html>

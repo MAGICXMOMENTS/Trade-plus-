@@ -842,4 +842,107 @@ class QuantEngineUnitTest {
         val rsiAlert = triggered.first { it.id == "rule_r_jpy_rsi" }
         assertTrue(rsiAlert.title.contains("(73.5)"))
     }
+
+    @Test
+    fun symbolNormalizationMatchesSuffixedAndCryptoAliasesInQuotesAndAlerts() {
+        val quotes = mapOf(
+            "RELIANCE" to sampleQuote("RELIANCE", "NSE", price = 3050.0, tvRecommendAll = 0.45, tvRsi = 72.0),
+            "BTCUSDT" to sampleQuote("BTCUSDT", "BINANCE", price = 94500.0, tvRecommendAll = -0.35, tvRsi = 28.0),
+            "AAPL" to sampleQuote("AAPL", "NASDAQ", price = 228.0, tvRecommendAll = 0.25, tvRsi = 55.0)
+        )
+
+        val relMatch = com.example.data.model.findMatchingQuote(quotes, "RELIANCE.NS", "")
+        assertTrue(relMatch != null && relMatch.symbol == "RELIANCE" && relMatch.exchange == "NSE")
+
+        val btcMatch = com.example.data.model.findMatchingQuote(quotes, "BTC-USD", "")
+        assertTrue(btcMatch != null && btcMatch.symbol == "BTCUSDT")
+
+        val wrongExMatch = com.example.data.model.findMatchingQuote(quotes, "AAPL", "NSE")
+        assertTrue(wrongExMatch == null)
+
+        val positions = listOf(
+            com.example.data.model.Position(
+                id = "p_rel_ns",
+                symbol = "RELIANCE.NS",
+                exchange = "NSE",
+                shares = 5.0,
+                avgEntryPrice = 2800.0,
+                stopLossPrice = 2700.0,
+                takeProfitPrice = 3000.0,
+                maxRiskPercent = 3.0
+            ),
+            com.example.data.model.Position(
+                id = "p_btc_usd",
+                symbol = "BTC-USD",
+                exchange = "",
+                shares = 0.1,
+                avgEntryPrice = 98000.0,
+                stopLossPrice = 95000.0,
+                takeProfitPrice = 105000.0,
+                maxRiskPercent = 2.0
+            )
+        )
+        val rules = listOf(
+            com.example.data.model.RiskAlertRule(
+                id = "r_rel_rsi",
+                symbol = "RELIANCE.NS",
+                alertType = com.example.data.model.AlertType.RSI_OVERBOUGHT.name,
+                thresholdValue = 70.0,
+                active = true
+            ),
+            com.example.data.model.RiskAlertRule(
+                id = "r_btc_sl",
+                symbol = "BTC-USD",
+                alertType = com.example.data.model.AlertType.STOP_LOSS.name,
+                thresholdValue = 95000.0,
+                active = true
+            )
+        )
+
+        val alerts = com.example.quant.RiskAlertEvaluator.evaluate(
+            positions = positions,
+            rules = rules,
+            quotes = quotes,
+            profile = com.example.data.model.RiskProfile()
+        )
+        assertTrue(alerts.any { it.id == "pos_tp_p_rel_ns" })
+        assertTrue(alerts.any { it.id == "pos_sl_p_btc_usd" })
+        assertTrue(alerts.any { it.id == "rule_r_rel_rsi" })
+        assertTrue(alerts.any { it.id == "rule_r_btc_sl" })
+    }
+
+    @Test
+    fun intradayScannerMaintainsDirectionalConsistencyBetweenSetupAndReason() {
+        // Construct bars with an earlier bearish breakdown followed by strong bullish reversal momentum
+        var price = 150.0
+        val bars = (0 until 70).map { i ->
+            val drift = if (i < 55) -0.45 else +2.10
+            val open = price
+            val close = (price + drift).coerceAtLeast(40.0)
+            val high = maxOf(open, close) + 0.9
+            val low = minOf(open, close) - 0.7
+            price = close
+            OhlcvBar(
+                timestampSec = 1_710_000_000L + i * 300L,
+                open = open,
+                high = high,
+                low = low,
+                close = close,
+                volume = if (i >= 55) 4_000_000L else 1_100_000L
+            )
+        }
+        val quote = sampleQuote("NVDA", "NASDAQ", price = bars.last().close, tvRecommendAll = 0.65, tvRsi = 64.0)
+        val setup = com.example.quant.IntradayScannerEngine.evaluateTicker(
+            symbol = "NVDA",
+            exchange = "NASDAQ",
+            companyName = "NVIDIA",
+            timeframe = com.example.data.model.ChartTimeframe.MIN5,
+            bars = bars,
+            quote = quote
+        )!!
+        assertTrue(setup.isBullishSetup)
+        assertFalse(setup.signalLabel.contains("SELL"))
+        assertFalse(setup.setupReason.contains("Bearish", ignoreCase = true))
+        assertFalse(setup.setupReason.contains("Short", ignoreCase = true))
+    }
 }

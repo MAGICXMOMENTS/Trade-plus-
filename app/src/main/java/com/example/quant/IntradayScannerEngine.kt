@@ -91,24 +91,25 @@ object IntradayScannerEngine {
         val rr = (reward / risk).coerceIn(0.5, 6.0)
 
         var setupScore = abs(tech.compositeScore)
-        if (recentMarker != null) setupScore += 24
+        if (alignedRecentMarker != null) setupScore += 24
         if (tech.volumeRatio >= 1.25) setupScore += 14
         if (topPattern != null && topPattern.isBullish == bullish) setupScore += 12
-        if (activeBot != null && activeBot.isBullish == bullish) setupScore += 10
+        if (activeBot != null && (activeBot.isBullish == null || activeBot.isBullish == bullish)) setupScore += 10
         val clampedScore = setupScore.coerceIn(15, 98)
 
         val signalLabel = when {
             bullish && (tech.signalTier == SignalTier.STRONG_BUY || clampedScore >= 68) -> "STRONG BUY"
-            bullish && (recentMarker?.isBuy == true || tech.compositeScore >= 12) -> "BUY"
+            bullish && (alignedRecentMarker?.isBuy == true || tech.compositeScore >= 12) -> "BUY"
             !bullish && (tech.signalTier == SignalTier.STRONG_SELL || clampedScore >= 68) -> "STRONG SELL"
-            !bullish && (recentMarker?.isBuy == false || tech.compositeScore <= -12) -> "SELL"
+            !bullish && (alignedRecentMarker?.isBuy == false || tech.compositeScore <= -12) -> "SELL"
             else -> "WATCH"
         }
 
         val setupReason = buildString {
             when {
-                recentMarker != null -> append(recentMarker.reason)
-                activeBot != null -> append(activeBot.triggerCondition)
+                alignedRecentMarker != null -> append(alignedRecentMarker.reason)
+                activeBot != null && (activeBot.isBullish == null || activeBot.isBullish == bullish) ->
+                    append(activeBot.triggerCondition)
                 livePrice > tech.vwap && prevBar.close <= tech.vwap -> append("VWAP Reclaim")
                 livePrice < tech.vwap && prevBar.close >= tech.vwap -> append("VWAP Breakdown")
                 tech.supertrendBullish -> append("Supertrend Bullish > VWAP")

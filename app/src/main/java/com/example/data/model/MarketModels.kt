@@ -141,6 +141,107 @@ fun watchlistSymbolsMatch(
     return cleanA == cleanB || normalizeBaseTicker(cleanA) == normalizeBaseTicker(cleanB)
 }
 
+fun symbolsMatchLoose(
+    symA: String,
+    exA: String = "",
+    symB: String,
+    exB: String = ""
+): Boolean {
+    val rawA = symA.trim().uppercase()
+    val rawB = symB.trim().uppercase()
+    val cleanA = rawA.substringAfter(':')
+    val cleanB = rawB.substringAfter(':')
+    if (cleanA.isBlank() || cleanB.isBlank()) return false
+
+    val normExA = if (rawA.contains(':') && exA.isBlank()) rawA.substringBefore(':') else exA.trim().uppercase()
+    val normExB = if (rawB.contains(':') && exB.isBlank()) rawB.substringBefore(':') else exB.trim().uppercase()
+    val compatibleExchange = normExA.isBlank() || normExB.isBlank() || normExA == normExB ||
+        (isIndianSymbol(normExA, rawA) && isIndianSymbol(normExB, rawB))
+    if (!compatibleExchange) return false
+
+    if (cleanA == cleanB) return true
+    val baseA = normalizeBaseTicker(cleanA)
+    val baseB = normalizeBaseTicker(cleanB)
+    if (baseA == baseB) return true
+
+    val cryptoEquivA = baseA.removeSuffix("-USD").removeSuffix("USDT").removeSuffix("USDC").removeSuffix("USD")
+    val cryptoEquivB = baseB.removeSuffix("-USD").removeSuffix("USDT").removeSuffix("USDC").removeSuffix("USD")
+    val looksCryptoA = cleanA.endsWith("USDT") || cleanA.endsWith("-USD") || cleanA in KNOWN_CRYPTO_BASES ||
+        normExA in KNOWN_CRYPTO_EXCHANGES
+    val looksCryptoB = cleanB.endsWith("USDT") || cleanB.endsWith("-USD") || cleanB in KNOWN_CRYPTO_BASES ||
+        normExB in KNOWN_CRYPTO_EXCHANGES
+    return looksCryptoA && looksCryptoB && cryptoEquivA.isNotBlank() && cryptoEquivA == cryptoEquivB
+}
+
+fun findMatchingQuote(
+    quotes: Map<String, TradingViewQuote>,
+    symbol: String,
+    exchange: String = ""
+): TradingViewQuote? {
+    if (quotes.isEmpty() || symbol.isBlank()) return null
+    val raw = symbol.trim().uppercase()
+    val parsedEx = if (raw.contains(':') && exchange.isBlank()) raw.substringBefore(':') else exchange.trim().uppercase()
+    val clean = raw.substringAfter(':')
+    val base = normalizeBaseTicker(clean)
+    val inferredEx = parsedEx.ifBlank {
+        when {
+            clean.endsWith(".NS") -> "NSE"
+            clean.endsWith(".BO") -> "BSE"
+            else -> ""
+        }
+    }
+
+    val candidates = buildList {
+        if (inferredEx.isNotBlank()) {
+            add("${base}_$inferredEx")
+            add("${clean}_$inferredEx")
+        }
+        add(raw)
+        add(clean)
+        add(base)
+        when {
+            clean.endsWith("-USD") -> {
+                val c = clean.removeSuffix("-USD")
+                add("${c}USDT")
+                add("${c}USD")
+                add(c)
+            }
+            clean.endsWith("USDT") -> {
+                val c = clean.removeSuffix("USDT")
+                add("$c-USD")
+                add(c)
+            }
+            clean in KNOWN_CRYPTO_BASES -> {
+                add("${clean}USDT")
+                add("$clean-USD")
+            }
+        }
+    }.distinct()
+
+    if (inferredEx.isNotBlank()) {
+        for (key in candidates) {
+            val hit = quotes[key]
+            if (hit != null &&
+                hit.exchange.equals(inferredEx, ignoreCase = true) &&
+                symbolsMatchLoose(hit.symbol, hit.exchange, raw, inferredEx)
+            ) {
+                return hit
+            }
+        }
+    }
+    for (key in candidates) {
+        val hit = quotes[key]
+        if (hit != null && symbolsMatchLoose(hit.symbol, hit.exchange, raw, parsedEx)) {
+            return hit
+        }
+    }
+    return quotes.values.firstOrNull {
+        symbolsMatchLoose(it.symbol, it.exchange, raw, inferredEx)
+    } ?: quotes.values.firstOrNull {
+        symbolsMatchLoose(it.symbol, it.exchange, raw, parsedEx)
+    }
+}
+
 fun resolveCurrencySymbol(
     exchange: String,
     symbol: String = "",

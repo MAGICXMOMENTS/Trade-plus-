@@ -275,8 +275,10 @@ fun InteractivePositionCalculatorCard(
             }
 
             if (onApplyToPositionEditor != null) {
+                val canTrackPosition = shares > 0.0 && entry > 0.0
                 Button(
                     onClick = { onApplyToPositionEditor(entry, stopLoss, target, shares) },
+                    enabled = canTrackPosition,
                     colors = ButtonDefaults.buttonColors(containerColor = BullEmerald, contentColor = ObsidianBg),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -284,7 +286,14 @@ fun InteractivePositionCalculatorCard(
                         .height(48.dp)
                         .testTag("apply_calculated_trade_button")
                 ) {
-                    Text("Track $sharesFormatted Shares @ $currencySymbol${formatAssetNumber(entry, exchange = exchange, symbol = symbol)}", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (canTrackPosition) {
+                            "Track $sharesFormatted Shares @ $currencySymbol${formatAssetNumber(entry, exchange = exchange, symbol = symbol)}"
+                        } else {
+                            "Enter Valid Capital & Risk Levels"
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
