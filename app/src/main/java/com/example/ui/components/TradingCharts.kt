@@ -166,6 +166,8 @@ fun PriceCandlestickChart(
     onDrawingHintChange: ((String?) -> Unit)? = null,
     compactTerminalMode: Boolean = false,
     fillAvailableHeight: Boolean = false,
+    marketSessionStartSec: Long = 0L,
+    marketSessionEndSec: Long = 0L,
     modifier: Modifier = Modifier
 ) {
     if (bars.isEmpty()) return
@@ -338,11 +340,16 @@ fun PriceCandlestickChart(
             lastBarTimestampSec = lastBarTsSec,
             timeframe = timeframe,
             nowMs = currentClockMs,
-            assetClass = resolvedAssetClass
+            assetClass = resolvedAssetClass,
+            exchange = exchangeHint,
+            symbol = technicals.symbol,
+            sessionStartSec = marketSessionStartSec,
+            sessionEndSec = marketSessionEndSec
         )
     } else {
         null
     }
+    val isMarketClosed = candleCountdown?.isMarketClosed == true
 
     val density = LocalDensity.current
     val axisLabelPx = with(density) { 10.sp.toPx() }
@@ -459,11 +466,12 @@ fun PriceCandlestickChart(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (onToggleLiveStreaming != null) {
+                        val showLivePulse = isLiveStreaming && !isMarketClosed
                         Surface(
-                            color = if (isLiveStreaming) BullEmeraldDim else TerminalSurfaceElevated,
+                            color = if (showLivePulse) BullEmeraldDim else TerminalSurfaceElevated,
                             border = BorderStroke(
                                 1.dp,
-                                if (isLiveStreaming) BullEmerald.copy(alpha = 0.5f) else TerminalBorder
+                                if (showLivePulse) BullEmerald.copy(alpha = 0.5f) else TerminalBorder
                             ),
                             shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
@@ -479,28 +487,47 @@ fun PriceCandlestickChart(
                                 Box(
                                     modifier = Modifier
                                         .size(7.dp)
-                                        .alpha(if (isLiveStreaming) livePulseAlpha else 0.5f)
+                                        .alpha(if (showLivePulse) livePulseAlpha else 0.5f)
                                         .clip(CircleShape)
-                                        .background(if (isLiveStreaming) BullEmerald else TextMuted)
+                                        .background(if (showLivePulse) BullEmerald else TextMuted)
                                 )
-                                Icon(
-                                    imageVector = if (isLiveStreaming) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (isLiveStreaming) "Pause live chart" else "Resume live chart",
-                                    tint = if (isLiveStreaming) BullEmerald else TextSecondary,
-                                    modifier = Modifier.size(12.dp)
-                                )
+                                if (!isMarketClosed) {
+                                    Icon(
+                                        imageVector = if (isLiveStreaming) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                        contentDescription = if (isLiveStreaming) "Pause live chart" else "Resume live chart",
+                                        tint = if (isLiveStreaming) BullEmerald else TextSecondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                                 Text(
-                                    text = if (isLiveStreaming) {
-                                        val stamp = if (lastUpdatedMs > 0L) " ${liveTimeFormatter.format(Date(lastUpdatedMs))}" else ""
-                                        "LIVE$stamp"
-                                    } else {
-                                        "PAUSED"
+                                    text = when {
+                                        isMarketClosed -> "CLOSED"
+                                        isLiveStreaming -> {
+                                            val stamp = if (lastUpdatedMs > 0L) " ${liveTimeFormatter.format(Date(lastUpdatedMs))}" else ""
+                                            "LIVE$stamp"
+                                        }
+                                        else -> "PAUSED"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isLiveStreaming) BullEmerald else TextSecondary,
+                                    color = if (showLivePulse) BullEmerald else TextSecondary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
+                        }
+                    } else if (isMarketClosed) {
+                        Surface(
+                            color = TerminalSurfaceElevated,
+                            border = BorderStroke(1.dp, TerminalBorder),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.testTag("market_closed_badge")
+                        ) {
+                            Text(
+                                text = "CLOSED",
+                                style = MonoNumericSmall,
+                                color = TextMuted,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
                     if (timeframe != null) {
@@ -510,13 +537,10 @@ fun PriceCandlestickChart(
                             color = AiCyan
                         )
                     }
-                    if (candleCountdown != null) {
+                    if (candleCountdown != null && !isMarketClosed) {
                         Surface(
-                            color = if (candleCountdown.isMarketClosed) TerminalSurfaceElevated else AiCyanDim,
-                            border = BorderStroke(
-                                1.dp,
-                                if (candleCountdown.isMarketClosed) TerminalBorder else AiCyan.copy(alpha = 0.45f)
-                            ),
+                            color = AiCyanDim,
+                            border = BorderStroke(1.dp, AiCyan.copy(alpha = 0.45f)),
                             shape = RoundedCornerShape(6.dp),
                             modifier = Modifier.testTag("candle_countdown_badge")
                         ) {
@@ -528,17 +552,17 @@ fun PriceCandlestickChart(
                                 Icon(
                                     imageVector = Icons.Filled.Schedule,
                                     contentDescription = "Next candle timer",
-                                    tint = if (candleCountdown.isMarketClosed) TextMuted else AiCyan,
+                                    tint = AiCyan,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
-                                    text = when {
-                                        candleCountdown.isMarketClosed -> "CLOSED"
-                                        compactTerminalMode -> candleCountdown.formattedTimer
-                                        else -> "Next ${candleCountdown.formattedTimer}"
+                                    text = if (compactTerminalMode) {
+                                        candleCountdown.formattedTimer
+                                    } else {
+                                        "Next ${candleCountdown.formattedTimer}"
                                     },
                                     style = MonoNumericSmall,
-                                    color = if (candleCountdown.isMarketClosed) TextMuted else AiCyan,
+                                    color = AiCyan,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -1001,8 +1025,9 @@ fun PriceCandlestickChart(
                 val lastBarForAxis = visibleBars.last()
                 val lastAxisY = yFor(lastBarForAxis.close).coerceIn(topPad, chartBottom)
                 val axisPillH = priceTagPx + 10f
-                val countdownPillH = if (candleCountdown != null) countdownTagPx + 7f else 0f
-                val axisStackH = axisPillH + if (candleCountdown != null) countdownPillH + 1f else 0f
+                val showAxisCountdown = candleCountdown != null && !candleCountdown.isMarketClosed
+                val countdownPillH = if (showAxisCountdown) countdownTagPx + 7f else 0f
+                val axisStackH = axisPillH + if (showAxisCountdown) countdownPillH + 1f else 0f
                 val lastAxisPillTop = (lastAxisY - axisPillH / 2f).coerceIn(topPad, (chartBottom - axisStackH).coerceAtLeast(topPad))
                 val occupiedAxisPills = mutableListOf(
                     (lastAxisPillTop - 2f)..(lastAxisPillTop + axisStackH + 2f)
@@ -1994,10 +2019,10 @@ fun PriceCandlestickChart(
                     livePricePaint
                 )
 
-                if (candleCountdown != null) {
+                if (showAxisCountdown && candleCountdown != null) {
                     val cdTop = pillTop + pillH + 1f
                     val cdText = candleCountdown.formattedTimer
-                    val cdAccent = if (candleCountdown.isMarketClosed) TextMuted else lastColor
+                    val cdAccent = lastColor
                     drawRoundRect(
                         color = ObsidianBg.copy(alpha = 0.94f),
                         topLeft = Offset(plotW + 4f, cdTop),
@@ -2005,7 +2030,7 @@ fun PriceCandlestickChart(
                         cornerRadius = CornerRadius(5f, 5f)
                     )
                     drawRoundRect(
-                        color = cdAccent.copy(alpha = if (candleCountdown.isMarketClosed) 0.16f else 0.24f),
+                        color = cdAccent.copy(alpha = 0.24f),
                         topLeft = Offset(plotW + 4f, cdTop),
                         size = Size(axisPillW, countdownPillH),
                         cornerRadius = CornerRadius(5f, 5f)
@@ -2023,7 +2048,7 @@ fun PriceCandlestickChart(
                     if (rawTextW > maxTextW) {
                         countdownAxisPaint.textSize = (countdownTagPx * (maxTextW / rawTextW)).coerceAtLeast(7f)
                     }
-                    countdownAxisPaint.color = if (candleCountdown.isMarketClosed) TextSecondary.toArgb() else Color.White.toArgb()
+                    countdownAxisPaint.color = Color.White.toArgb()
                     drawContext.canvas.nativeCanvas.drawText(
                         cdText,
                         plotW + 8f,
@@ -2035,7 +2060,7 @@ fun PriceCandlestickChart(
                 // Live close beacon + Forecast trajectory arrow when pinned at live edge
                 if (panFromRight == 0) {
                     val lastX = stepX * visibleBars.lastIndex + stepX * 0.5f
-                    if (isLiveStreaming) {
+                    if (isLiveStreaming && !isMarketClosed) {
                         drawCircle(
                             color = lastColor.copy(alpha = 0.25f * livePulseAlpha),
                             radius = 9f,

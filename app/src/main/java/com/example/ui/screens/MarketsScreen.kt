@@ -75,6 +75,7 @@ import com.example.ui.components.ErrorCard
 import com.example.ui.components.LiveIntradayScannerSection
 import com.example.ui.components.LoadingCard
 import com.example.ui.components.SentimentBar
+import com.example.ui.components.TerminalPullToRefreshBox
 import com.example.ui.components.TerminalSectionHeader
 import com.example.ui.components.TerminalSegmentedTabBar
 import com.example.ui.theme.AiCyan
@@ -167,6 +168,8 @@ fun MarketsScreen(
     val scannerTimeframe by viewModel.scannerTimeframe.collectAsStateWithLifecycle()
     val isLiveScannerEnabled by viewModel.isLiveScannerEnabled.collectAsStateWithLifecycle()
     val lastScannerUpdatedMs by viewModel.lastScannerUpdatedMs.collectAsStateWithLifecycle()
+    val isMarketsRefreshing by viewModel.isMarketsRefreshing.collectAsStateWithLifecycle()
+    val isScannerRefreshing by viewModel.isScannerRefreshing.collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
         viewModel.startLiveIntradayScanner()
@@ -200,8 +203,23 @@ fun MarketsScreen(
         }
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
+    val isPullRefreshing = if (searchQuery.isBlank() && workspaceTab == MarketsWorkspaceTab.INTRADAY) {
+        isScannerRefreshing
+    } else {
+        isMarketsRefreshing
+    }
+
+    TerminalPullToRefreshBox(
+        isRefreshing = isPullRefreshing,
+        onRefresh = {
+            viewModel.pullRefreshMarkets(
+                isScannerTab = workspaceTab == MarketsWorkspaceTab.INTRADAY,
+                activeSearchQuery = searchQuery
+            )
+        },
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("markets_pull_to_refresh"),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -243,7 +261,12 @@ fun MarketsScreen(
                             )
                         }
                         IconButton(
-                            onClick = { viewModel.refreshMarketData() },
+                            onClick = {
+                                viewModel.pullRefreshMarkets(
+                                    isScannerTab = workspaceTab == MarketsWorkspaceTab.INTRADAY,
+                                    activeSearchQuery = searchQuery
+                                )
+                            },
                             modifier = Modifier.testTag("refresh_markets_button")
                         ) {
                             Icon(

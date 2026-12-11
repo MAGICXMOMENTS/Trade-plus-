@@ -60,6 +60,7 @@ import com.example.ui.components.LoadingCard
 import com.example.ui.components.MultiAiEnsembleCard
 import com.example.ui.components.RlActionBadge
 import com.example.ui.components.RlEquityCurveChart
+import com.example.ui.components.TerminalPullToRefreshBox
 import com.example.ui.components.TerminalSegmentedTabBar
 import com.example.ui.theme.AiCyan
 import com.example.ui.theme.AiCyanDim
@@ -96,6 +97,7 @@ fun AiLabScreen(
     val positionsUi by viewModel.positionsState.collectAsStateWithLifecycle()
     val watchlistUi by viewModel.watchlistState.collectAsStateWithLifecycle()
     val riskProfile by viewModel.riskProfileState.collectAsStateWithLifecycle()
+    val isDetailRefreshing by viewModel.isDetailRefreshing.collectAsStateWithLifecycle()
 
     var activeTab by remember { mutableStateOf(AiLabWorkspaceTab.AI_FORECAST) }
 
@@ -106,8 +108,13 @@ fun AiLabScreen(
         (listOf(selectedSymbol) + pos + watch + listOf("NVDA", "BTCUSDT", "EURUSD", "XAUUSD", "RELIANCE", "TCS")).distinct().take(10)
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
+    TerminalPullToRefreshBox(
+        isRefreshing = isDetailRefreshing,
+        onRefresh = { viewModel.pullRefreshStockTelemetry() },
+        indicatorColor = BullEmerald,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("ai_lab_pull_to_refresh"),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(

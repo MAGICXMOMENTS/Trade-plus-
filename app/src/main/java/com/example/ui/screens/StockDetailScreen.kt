@@ -97,6 +97,7 @@ import com.example.ui.components.PriceCandlestickChart
 import com.example.ui.components.RlActionBadge
 import com.example.ui.components.SentimentBar
 import com.example.ui.components.SignalBadge
+import com.example.ui.components.TerminalPullToRefreshBox
 import com.example.ui.components.TerminalSectionHeader
 import com.example.ui.components.TerminalSegmentedTabBar
 import com.example.ui.components.TrailingStopAndVolatilityCard
@@ -150,6 +151,7 @@ fun StockDetailScreen(
     val isLiveStreaming by viewModel.isLiveChartEnabled.collectAsStateWithLifecycle()
     val lastUpdatedMs by viewModel.lastChartUpdatedMs.collectAsStateWithLifecycle()
     val isChartLoading by viewModel.isChartLoading.collectAsStateWithLifecycle()
+    val isDetailRefreshing by viewModel.isDetailRefreshing.collectAsStateWithLifecycle()
     val chartPrefs by viewModel.chartPrefs.collectAsStateWithLifecycle()
     val selectedChartBarIdx by viewModel.selectedChartBarIdx.collectAsStateWithLifecycle()
     val chartVisibleStart by viewModel.chartVisibleStart.collectAsStateWithLifecycle()
@@ -184,8 +186,12 @@ fun StockDetailScreen(
         } == true
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
+    TerminalPullToRefreshBox(
+        isRefreshing = isDetailRefreshing,
+        onRefresh = { viewModel.pullRefreshStockTelemetry() },
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("stock_detail_pull_to_refresh"),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -434,7 +440,9 @@ fun StockDetailScreen(
                                 onViewportChanged = { start, count ->
                                     viewModel.setChartViewport(start, count)
                                 },
-                                onOpenFullChart = { viewModel.openFullScreenChart() }
+                                onOpenFullChart = { viewModel.openFullScreenChart() },
+                                marketSessionStartSec = q.marketSessionStartSec,
+                                marketSessionEndSec = q.marketSessionEndSec
                             )
 
                             CompactChartToolbarAndDrawer(

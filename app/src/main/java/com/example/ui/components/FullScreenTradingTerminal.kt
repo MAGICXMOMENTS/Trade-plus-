@@ -861,6 +861,8 @@ fun FullScreenTradingViewTerminal(
                                     onDrawingHintChange = { drawingHint = it },
                                     compactTerminalMode = true,
                                     fillAvailableHeight = true,
+                                    marketSessionStartSec = q.marketSessionStartSec,
+                                    marketSessionEndSec = q.marketSessionEndSec,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .weight(1f)
@@ -993,6 +995,8 @@ fun FullScreenTradingViewTerminal(
                                 onDrawingHintChange = { drawingHint = it },
                                 compactTerminalMode = true,
                                 fillAvailableHeight = true,
+                                marketSessionStartSec = q.marketSessionStartSec,
+                                marketSessionEndSec = q.marketSessionEndSec,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f)
@@ -1087,7 +1091,9 @@ fun FullScreenTradingViewTerminal(
                                     showPositionBoxOnChart = true
                                 },
                                 onDrawingHintChange = { drawingHint = it },
-                                compactTerminalMode = true
+                                compactTerminalMode = true,
+                                marketSessionStartSec = q.marketSessionStartSec,
+                                marketSessionEndSec = q.marketSessionEndSec
                             )
 
                             if (showOscillatorPane) {

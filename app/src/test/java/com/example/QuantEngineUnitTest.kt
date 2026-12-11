@@ -945,4 +945,115 @@ class QuantEngineUnitTest {
         assertFalse(setup.setupReason.contains("Bearish", ignoreCase = true))
         assertFalse(setup.setupReason.contains("Short", ignoreCase = true))
     }
+
+    @Test
+    fun closedStockMarketSuppressesCountdownTimerAndFakeBars() {
+        // 1. NSE closed after 15:30 IST (2026-12-11T11:20:20-08:00 = 2026-12-12 00:50:20 IST)
+        val nseClosedCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Kolkata")).apply {
+            set(2026, java.util.Calendar.DECEMBER, 11, 16, 15, 0) // Friday 16:15 IST (45 min after close)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nseFridayOpenCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Kolkata")).apply {
+            set(2026, java.util.Calendar.DECEMBER, 11, 9, 15, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nseDailyClosed = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = nseFridayOpenCal.timeInMillis / 1000L,
+            timeframe = com.example.data.model.ChartTimeframe.M3,
+            nowMs = nseClosedCal.timeInMillis,
+            assetClass = com.example.data.model.AssetClass.STOCKS,
+            exchange = "NSE",
+            symbol = "RELIANCE"
+        )
+        assertTrue(nseDailyClosed.isMarketClosed)
+        assertEquals("CLOSED", nseDailyClosed.formattedTimer)
+
+        val nse4hClosed = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = (nseClosedCal.timeInMillis / 1000L) - 5_400L,
+            timeframe = com.example.data.model.ChartTimeframe.H4,
+            nowMs = nseClosedCal.timeInMillis,
+            assetClass = com.example.data.model.AssetClass.STOCKS,
+            exchange = "NSE",
+            symbol = "RELIANCE"
+        )
+        assertTrue(nse4hClosed.isMarketClosed)
+        assertEquals("CLOSED", nse4hClosed.formattedTimer)
+
+        // 2. NSE open during regular hours (Friday 11:00 IST) shows active timer
+        val nseOpenCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Kolkata")).apply {
+            set(2026, java.util.Calendar.DECEMBER, 11, 11, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val nse5mBarSec = (nseOpenCal.timeInMillis / 1000L) - 120L
+        val nseOpenState = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = nse5mBarSec,
+            timeframe = com.example.data.model.ChartTimeframe.MIN5,
+            nowMs = nseOpenCal.timeInMillis,
+            assetClass = com.example.data.model.AssetClass.STOCKS,
+            exchange = "NSE",
+            symbol = "RELIANCE"
+        )
+        assertFalse(nseOpenState.isMarketClosed)
+        assertEquals("03:00", nseOpenState.formattedTimer)
+
+        // 3. US stock during regular hours (Friday 14:20 EST) vs holiday session override
+        val usOpenCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("America/New_York")).apply {
+            set(2026, java.util.Calendar.DECEMBER, 11, 14, 20, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val usOpenSec = usOpenCal.timeInMillis / 1000L
+        val usActive = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = usOpenSec - 60L,
+            timeframe = com.example.data.model.ChartTimeframe.MIN5,
+            nowMs = usOpenCal.timeInMillis,
+            assetClass = com.example.data.model.AssetClass.STOCKS,
+            exchange = "NASDAQ",
+            symbol = "NVDA",
+            sessionStartSec = usOpenSec - 17_400L,
+            sessionEndSec = usOpenSec + 6_000L
+        )
+        assertFalse(usActive.isMarketClosed)
+        assertEquals("04:00", usActive.formattedTimer)
+
+        // Holiday override (sessionEndSec already elapsed yesterday)
+        val usHoliday = com.example.data.model.computeCandleCountdown(
+            lastBarTimestampSec = usOpenSec - 60L,
+            timeframe = com.example.data.model.ChartTimeframe.MIN5,
+            nowMs = usOpenCal.timeInMillis,
+            assetClass = com.example.data.model.AssetClass.STOCKS,
+            exchange = "NASDAQ",
+            symbol = "NVDA",
+            sessionStartSec = usOpenSec - 90_000L,
+            sessionEndSec = usOpenSec - 60_000L
+        )
+        assertTrue(usHoliday.isMarketClosed)
+        assertEquals("CLOSED", usHoliday.formattedTimer)
+
+        // 4. Quote-only poll after NSE close does NOT fabricate new fake candles
+        val nseBars = listOf(
+            OhlcvBar(
+                timestampSec = (nseClosedCal.timeInMillis / 1000L) - 3_000L, // 15:25 IST
+                open = 2975.0,
+                high = 2982.0,
+                low = 2974.0,
+                close = 2980.0,
+                volume = 50_000L
+            )
+        )
+        val staleClosedTick = com.example.data.model.RealtimeTickUpdate(
+            symbol = "RELIANCE",
+            exchange = "NSE",
+            tvTicker = "NSE:RELIANCE",
+            price = 2980.0,
+            bar = null,
+            timestampMs = nseClosedCal.timeInMillis
+        )
+        val (patchedClosed, openedClosed) = com.example.data.remote.RealtimeMarketStreamService.patchBarsWithRealtimeTick(
+            bars = nseBars,
+            tick = staleClosedTick,
+            timeframe = com.example.data.model.ChartTimeframe.MIN5
+        )
+        assertFalse(openedClosed)
+        assertEquals(1, patchedClosed.size)
+    }
 }

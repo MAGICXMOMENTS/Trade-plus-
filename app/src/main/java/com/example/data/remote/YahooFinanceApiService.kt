@@ -16,7 +16,9 @@ data class HistoricalChartPayload(
     val previousClose: Double,
     val companyName: String,
     val exchangeName: String,
-    val bars: List<OhlcvBar>
+    val bars: List<OhlcvBar>,
+    val marketSessionStartSec: Long = 0L,
+    val marketSessionEndSec: Long = 0L
 )
 
 class YahooFinanceApiService(private val client: OkHttpClient) {
@@ -154,6 +156,9 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
             val regularPrice = meta.optDouble("regularMarketPrice", 0.0)
             val prevClose = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", regularPrice))
             val longName = meta.optString("longName", meta.optString("shortName", displaySymbol))
+            val regularPeriod = meta.optJSONObject("currentTradingPeriod")?.optJSONObject("regular")
+            val marketSessionStartSec = regularPeriod?.optLong("start", 0L)?.takeIf { it > 0L } ?: 0L
+            val marketSessionEndSec = regularPeriod?.optLong("end", 0L)?.takeIf { it > 0L } ?: 0L
             val rawExchange = meta.optString("exchangeName", exchange).trim()
             val exchangeName = when (rawExchange.uppercase()) {
                 "NSI" -> "NSE"
@@ -232,7 +237,9 @@ class YahooFinanceApiService(private val client: OkHttpClient) {
                 previousClose = if (prevClose.isFinite() && prevClose > 0.0) prevClose else bars.first().open,
                 companyName = longName.ifBlank { displaySymbol },
                 exchangeName = exchangeName,
-                bars = bars
+                bars = bars,
+                marketSessionStartSec = marketSessionStartSec,
+                marketSessionEndSec = marketSessionEndSec
             )
         }
     }

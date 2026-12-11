@@ -164,6 +164,15 @@ class TradePulseViewModel(
     private val _lastScannerUpdatedMs = MutableStateFlow(0L)
     val lastScannerUpdatedMs: StateFlow<Long> = _lastScannerUpdatedMs.asStateFlow()
 
+    private val _isMarketsRefreshing = MutableStateFlow(false)
+    val isMarketsRefreshing: StateFlow<Boolean> = _isMarketsRefreshing.asStateFlow()
+
+    private val _isScannerRefreshing = MutableStateFlow(false)
+    val isScannerRefreshing: StateFlow<Boolean> = _isScannerRefreshing.asStateFlow()
+
+    private val _isDetailRefreshing = MutableStateFlow(false)
+    val isDetailRefreshing: StateFlow<Boolean> = _isDetailRefreshing.asStateFlow()
+
     private var searchJob: Job? = null
     private var intelligenceJob: Job? = null
     private var liveStreamJob: Job? = null
@@ -178,6 +187,10 @@ class TradePulseViewModel(
     private var forecastJob: Job? = null
     private var auditJob: Job? = null
     private var marketRefreshJob: Job? = null
+    private var detailRefreshJob: Job? = null
+    private var marketsRefreshSeq = 0L
+    private var scannerRefreshSeq = 0L
+    private var detailRefreshSeq = 0L
     private var userManuallyChangedTimeframe = false
     private var appliedSavedTimeframe = false
 
@@ -299,7 +312,15 @@ class TradePulseViewModel(
         liveScannerJob = null
     }
 
-    fun refreshIntradayScanner(forceRefresh: Boolean = true, silent: Boolean = false) {
+    fun refreshIntradayScanner(
+        forceRefresh: Boolean = true,
+        silent: Boolean = false,
+        userTriggered: Boolean = false
+    ) {
+        val reqSeq = ++scannerRefreshSeq
+        if (userTriggered) {
+            _isScannerRefreshing.value = true
+        }
         intradayScanJob?.cancel()
         intradayScanJob = viewModelScope.launch {
             if (!silent || _intradayScanState.value !is UiState.Success) {
@@ -328,12 +349,56 @@ class TradePulseViewModel(
                 Log.w(TAG, "Intraday scanner error: ${e.message}")
                 if (!silent && _intradayScanState.value !is UiState.Success) {
                     _intradayScanState.value = UiState.Error(e.localizedMessage ?: "Intraday scanner failed.")
+                } else if (userTriggered) {
+                    _feedbackMessage.value = e.localizedMessage ?: "Scanner refresh failed"
+                }
+            } finally {
+                if (reqSeq == scannerRefreshSeq) {
+                    _isScannerRefreshing.value = false
                 }
             }
         }
     }
 
-    fun refreshMarketData() {
+    fun pullRefreshMarkets(isScannerTab: Boolean, activeSearchQuery: String) {
+        if (activeSearchQuery.isNotBlank()) {
+            refreshSearchResults()
+            refreshMarketData(userTriggered = true)
+        } else if (isScannerTab) {
+            refreshIntradayScanner(forceRefresh = true, silent = false, userTriggered = true)
+            refreshMarketData(userTriggered = false)
+        } else {
+            refreshMarketData(userTriggered = true)
+        }
+    }
+
+    fun pullRefreshStockTelemetry() {
+        val reqSeq = ++detailRefreshSeq
+        _isDetailRefreshing.value = true
+        detailRefreshJob?.cancel()
+        detailRefreshJob = viewModelScope.launch {
+            try {
+                loadStockIntelligence(
+                    symbol = _selectedSymbol.value,
+                    exchange = _selectedExchange.value,
+                    timeframe = _selectedTimeframe.value,
+                    forceRefresh = true
+                )
+                refreshMarketData(userTriggered = false)
+                intelligenceJob?.join()
+            } finally {
+                if (reqSeq == detailRefreshSeq) {
+                    _isDetailRefreshing.value = false
+                }
+            }
+        }
+    }
+
+    fun refreshMarketData(userTriggered: Boolean = false) {
+        val reqSeq = ++marketsRefreshSeq
+        if (userTriggered) {
+            _isMarketsRefreshing.value = true
+        }
         marketRefreshJob?.cancel()
         marketRefreshJob = viewModelScope.launch {
             if (_marketQuotesState.value !is UiState.Success) {
@@ -398,6 +463,10 @@ class TradePulseViewModel(
                 } else {
                     _feedbackMessage.value = e.localizedMessage ?: "Refresh failed"
                 }
+            } finally {
+                if (reqSeq == marketsRefreshSeq) {
+                    _isMarketsRefreshing.value = false
+                }
             }
         }
     }
@@ -406,6 +475,31 @@ class TradePulseViewModel(
         _searchAssetFilter.value = filter
         if (_searchQuery.value.trim().isNotEmpty()) {
             onSearchQueryChanged(_searchQuery.value)
+        }
+    }
+
+    fun refreshSearchResults() {
+        val q = _searchQuery.value
+        if (q.trim().isEmpty()) return
+        searchJob?.cancel()
+        val activeFilter = _searchAssetFilter.value
+        searchJob = viewModelScope.launch {
+            if (_searchResultsState.value !is UiState.Success) {
+                _searchResultsState.value = UiState.Loading
+            }
+            try {
+                val results = marketRepo.searchStocks(q, activeFilter)
+                _searchResultsState.value = UiState.Success(results)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "TradingView symbol search refresh error", e)
+                if (_searchResultsState.value !is UiState.Success) {
+                    _searchResultsState.value = UiState.Error(e.localizedMessage ?: "Search failed")
+                } else {
+                    _feedbackMessage.value = e.localizedMessage ?: "Search refresh failed"
+                }
+            }
         }
     }
 

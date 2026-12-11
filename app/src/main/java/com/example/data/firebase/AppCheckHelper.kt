@@ -17,6 +17,7 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+private const val TOKEN_STORE_PREFIX = "com.google.firebase.appcheck.store."
 
 @Volatile
 private var hasLaunchDebugToken: Boolean = false
@@ -91,7 +92,21 @@ private fun installRecaptchaProvider(context: Context): Boolean {
     return true
 }
 
-private fun resetCachedAppCheckState(appCheck: FirebaseAppCheck) {
+@SuppressLint("ApplySharedPref")
+private fun clearExchangedTokenCache(context: Context) {
+    try {
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        context.getSharedPreferences("$TOKEN_STORE_PREFIX$persistenceKey", Context.MODE_PRIVATE)
+            .edit(commit = true) {
+                clear()
+            }
+    } catch (_: Throwable) {
+        // Ignore if FirebaseApp not ready
+    }
+}
+
+private fun resetCachedAppCheckState(context: Context, appCheck: FirebaseAppCheck) {
+    clearExchangedTokenCache(context)
     try {
         appCheck.javaClass.getMethod("resetAppCheckState").invoke(appCheck)
     } catch (_: Throwable) {
@@ -111,17 +126,17 @@ internal fun activateRecaptchaFallback(context: Context): Result<Unit> {
             return Result.failure(IllegalStateException("FirebaseApp could not be initialized."))
         }
         val appCheck = FirebaseAppCheck.getInstance()
-        resetCachedAppCheckState(appCheck)
+        resetCachedAppCheckState(context, appCheck)
         if (installRecaptchaProvider(context)) {
             recaptchaFallbackActive = true
             Result.success(Unit)
         } else {
-            restoreDebugAppCheckProvider()
+            restoreDebugAppCheckProvider(context)
             Result.failure(IllegalStateException("recaptcha_site_key is missing or invalid."))
         }
     } catch (t: Throwable) {
         Log.w(TAG, "Recaptcha fallback activation failed: ${t.message}")
-        restoreDebugAppCheckProvider()
+        restoreDebugAppCheckProvider(context)
         Result.failure(t)
     }
 }
@@ -129,17 +144,48 @@ internal fun activateRecaptchaFallback(context: Context): Result<Unit> {
 internal fun tryActivateRecaptchaFallback(context: Context): Boolean =
     activateRecaptchaFallback(context).isSuccess
 
-internal fun restoreDebugAppCheckProvider() {
+internal fun restoreDebugAppCheckProvider(context: Context? = null) {
     if (!BuildConfig.DEBUG) return
     recaptchaFallbackActive = false
     try {
+        val appCtx = context ?: FirebaseApp.getInstance().applicationContext
         val appCheck = FirebaseAppCheck.getInstance()
-        resetCachedAppCheckState(appCheck)
+        resetCachedAppCheckState(appCtx, appCheck)
         appCheck.installAppCheckProviderFactory(
             DebugAppCheckProviderFactory.getInstance()
         )
     } catch (_: Throwable) {
         // Ignore
+    }
+}
+
+@SuppressLint("ApplySharedPref")
+fun setCustomAppCheckDebugToken(context: Context, rawToken: String): Boolean {
+    if (!BuildConfig.DEBUG) return false
+    val clean = rawToken.trim()
+    if (clean.isEmpty()) return false
+    return try {
+        if (!ensureFirebaseAppInitialized(context)) return false
+        recaptchaFallbackActive = false
+        val appCtx = context.applicationContext
+        val persistenceKey = FirebaseApp.getInstance().persistenceKey
+        val prefs = appCtx.getSharedPreferences(
+            "$DEBUG_STORE_PREFIX$persistenceKey",
+            Context.MODE_PRIVATE
+        )
+        prefs.edit(commit = true) {
+            putString(DEBUG_SECRET_KEY, clean)
+        }
+        val appCheck = FirebaseAppCheck.getInstance()
+        resetCachedAppCheckState(appCtx, appCheck)
+        appCheck.installAppCheckProviderFactory(
+            DebugAppCheckProviderFactory.getInstance()
+        )
+        Log.d(TAG, "Applied custom App Check debug token.")
+        true
+    } catch (t: Throwable) {
+        Log.e(TAG, "Failed to apply custom App Check debug token", t)
+        false
     }
 }
 

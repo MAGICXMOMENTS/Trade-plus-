@@ -394,7 +394,12 @@ class MarketDataRepository {
             }).let { q ->
                 val ac = detectAssetClass(cleanSymbol, q.exchange.ifBlank { targetEx }, sector = q.sector)
                 val ticker = q.tvTicker.ifBlank { toCanonicalTvTicker(cleanSymbol, q.exchange.ifBlank { targetEx }, ac) }
-                q.copy(assetClass = ac, tvTicker = ticker)
+                q.copy(
+                    assetClass = ac,
+                    tvTicker = ticker,
+                    marketSessionStartSec = rawChartPayload.marketSessionStartSec,
+                    marketSessionEndSec = rawChartPayload.marketSessionEndSec
+                )
             }.also {
                 quoteCache[cleanSymbol] = it
                 quoteCache[lookupSym] = it

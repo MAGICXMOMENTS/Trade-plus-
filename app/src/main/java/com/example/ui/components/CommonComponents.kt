@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,6 +41,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +65,7 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.data.firebase.getAppCheckDebugToken
 import com.example.data.firebase.readStringResourceSafely
+import com.example.data.firebase.setCustomAppCheckDebugToken
 import com.example.data.model.AlertType
 import com.example.data.model.AssetClass
 import com.example.data.model.Position
@@ -233,10 +239,14 @@ fun ErrorCard(
         message.contains("App Check", ignoreCase = true) ||
             message.contains("attestation", ignoreCase = true)
     }
-    val debugToken = remember(message, isAppCheckError) {
-        if (BuildConfig.DEBUG && isAppCheckError) getAppCheckDebugToken(context) else null
+    var debugToken by remember(message, isAppCheckError) {
+        mutableStateOf(
+            if (BuildConfig.DEBUG && isAppCheckError) getAppCheckDebugToken(context) else null
+        )
     }
     var copiedToken by remember(debugToken) { mutableStateOf(false) }
+    var showTokenEditor by remember(message) { mutableStateOf(false) }
+    var customTokenInput by remember(message) { mutableStateOf("") }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = BearCoralDim.copy(alpha = 0.55f)),
@@ -262,7 +272,7 @@ fun ErrorCard(
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
-            if (isAppCheckError && debugToken != null) {
+            if (isAppCheckError && BuildConfig.DEBUG && debugToken != null) {
                 val projectId = remember(context) {
                     readStringResourceSafely(context, "project_id") ?: "your Firebase project"
                 }
@@ -272,7 +282,7 @@ fun ErrorCard(
                         .clip(RoundedCornerShape(10.dp))
                         .background(ObsidianBg.copy(alpha = 0.7f))
                         .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "Debug Build App Check Token ($projectId • ${context.packageName}):",
@@ -280,15 +290,45 @@ fun ErrorCard(
                         color = TextSecondary
                     )
                     Text(
-                        text = debugToken,
+                        text = debugToken.orEmpty(),
                         style = MonoNumericSmall,
                         color = AiCyan
                     )
                     Text(
-                        text = "Sideloaded Debug APKs generate a per-device token. Whitelist it under Firebase Console → App Check → Apps → Manage debug tokens, or test in AI Studio preview.",
+                        text = "Sideloaded Debug APKs generate a per-device token. Whitelist it once under Firebase Console → App Check → Apps → Manage debug tokens (then tap Retry), install a Release APK, or test in AI Studio preview.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
+                    if (showTokenEditor) {
+                        OutlinedTextField(
+                            value = customTokenInput,
+                            onValueChange = { customTokenInput = it },
+                            label = { Text("Registered Debug Token UUID") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("appcheck_custom_token_input")
+                        )
+                        Button(
+                            onClick = {
+                                if (setCustomAppCheckDebugToken(context, customTokenInput)) {
+                                    debugToken = getAppCheckDebugToken(context)
+                                    showTokenEditor = false
+                                    onRetry?.invoke()
+                                }
+                            },
+                            enabled = customTokenInput.trim().length >= 8,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AiCyan,
+                                contentColor = ObsidianBg
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("apply_custom_appcheck_token_button")
+                        ) {
+                            Text("Apply Token & Retry", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
             Row(
@@ -313,7 +353,7 @@ fun ErrorCard(
                 if (debugToken != null) {
                     OutlinedButton(
                         onClick = {
-                            clipboardManager.setText(AnnotatedString(debugToken))
+                            clipboardManager.setText(AnnotatedString(debugToken.orEmpty()))
                             copiedToken = true
                         },
                         border = BorderStroke(1.dp, AiCyan)
@@ -325,7 +365,21 @@ fun ErrorCard(
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.size(6.dp))
-                        Text(if (copiedToken) "Copied" else "Copy Debug Token", color = AiCyan)
+                        Text(if (copiedToken) "Copied" else "Copy Token", color = AiCyan)
+                    }
+                    OutlinedButton(
+                        onClick = { showTokenEditor = !showTokenEditor },
+                        border = BorderStroke(1.dp, TerminalBorder),
+                        modifier = Modifier.testTag("toggle_custom_token_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Key,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Text(if (showTokenEditor) "Hide" else "Set", color = TextSecondary)
                     }
                 }
             }
@@ -799,3 +853,34 @@ fun TerminalSectionHeader(
         trailing?.invoke()
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TerminalPullToRefreshBox(
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+    indicatorColor: Color = AiCyan,
+    contentAlignment: Alignment = Alignment.TopCenter,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val state = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        state = state,
+        modifier = modifier,
+        contentAlignment = contentAlignment,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = state,
+                isRefreshing = isRefreshing,
+                containerColor = TerminalSurfaceElevated,
+                color = indicatorColor,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        },
+        content = content
+    )
+}
+

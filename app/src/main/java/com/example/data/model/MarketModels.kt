@@ -1,6 +1,8 @@
 package com.example.data.model
 
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.floor
 
@@ -602,20 +604,141 @@ fun formatCandleCountdown(remainingSec: Long): String {
     return String.format(Locale.US, "%02d:%02d", m, s)
 }
 
+private fun resolveStockMarketSchedule(exchange: String, symbol: String): Pair<String, IntRange> {
+    val ex = exchange.trim().uppercase()
+    val sym = symbol.trim().uppercase().substringAfter(':')
+    return when {
+        ex in setOf("NSE", "BSE", "NSI", "BOM") || sym.endsWith(".NS") || sym.endsWith(".BO") ||
+            sym in setOf("NIFTY", "BANKNIFTY", "SENSEX", "INDIAVIX") ->
+            "Asia/Kolkata" to (9 * 60 + 15 until 15 * 60 + 30)
+
+        ex == "LSE" || sym.endsWith(".L") || sym in setOf("UKX", "FTSE") ->
+            "Europe/London" to (8 * 60 until 16 * 60 + 30)
+
+        ex in setOf("XETR", "FWB", "EURONEXT", "MIL", "BME") ||
+            sym.endsWith(".DE") || sym.endsWith(".PA") || sym in setOf("DAX", "GER40") ->
+            "Europe/Berlin" to (9 * 60 until 17 * 60 + 30)
+
+        ex == "TSE" || sym.endsWith(".T") || sym in setOf("NI225", "JP225") ->
+            "Asia/Tokyo" to (9 * 60 until 15 * 60 + 30)
+
+        ex == "HKEX" || sym.endsWith(".HK") || sym == "HSI" ->
+            "Asia/Hong_Kong" to (9 * 60 + 30 until 16 * 60)
+
+        ex == "ASX" || sym.endsWith(".AX") ->
+            "Australia/Sydney" to (10 * 60 until 16 * 60)
+
+        else ->
+            "America/New_York" to (9 * 60 + 30 until 16 * 60)
+    }
+}
+
+fun isExchangeMarketOpen(
+    exchange: String = "",
+    symbol: String = "",
+    assetClass: AssetClass = AssetClass.STOCKS,
+    nowMs: Long = System.currentTimeMillis(),
+    sessionStartSec: Long = 0L,
+    sessionEndSec: Long = 0L
+): Boolean {
+    if (assetClass == AssetClass.CRYPTO) return true
+
+    if (assetClass == AssetClass.FOREX) {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("America/New_York")).apply { timeInMillis = nowMs }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        return when (dow) {
+            Calendar.SATURDAY -> false
+            Calendar.SUNDAY -> hour >= 17
+            Calendar.FRIDAY -> hour < 17
+            else -> true
+        }
+    }
+
+    if (assetClass == AssetClass.COMMODITIES || assetClass == AssetClass.FUTURES) {
+        val ex = exchange.trim().uppercase()
+        if (ex == "MCX" || ex == "NCDEX") {
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).apply { timeInMillis = nowMs }
+            val dow = cal.get(Calendar.DAY_OF_WEEK)
+            if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return false
+            val min = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+            return min in (9 * 60) until (23 * 60 + 30)
+        }
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("America/New_York")).apply { timeInMillis = nowMs }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        return when (dow) {
+            Calendar.SATURDAY -> false
+            Calendar.SUNDAY -> hour >= 18
+            Calendar.FRIDAY -> hour < 17
+            else -> hour != 17
+        }
+    }
+
+    // Equities & Indices
+    if (sessionStartSec > 0L && sessionEndSec > sessionStartSec) {
+        val nowSec = nowMs / 1000L
+        return nowSec in sessionStartSec until sessionEndSec
+    }
+
+    if (exchange.isBlank() && symbol.isBlank()) {
+        // Generic synthetic fallback when caller has no symbol/exchange metadata
+        return true
+    }
+
+    val (tzId, openMinutes) = resolveStockMarketSchedule(exchange, symbol)
+    val cal = Calendar.getInstance(TimeZone.getTimeZone(tzId)).apply { timeInMillis = nowMs }
+    val dow = cal.get(Calendar.DAY_OF_WEEK)
+    if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return false
+    val minOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    return minOfDay in openMinutes
+}
+
+fun isExtendedHoursOrOpen(
+    exchange: String = "",
+    symbol: String = "",
+    assetClass: AssetClass = AssetClass.STOCKS,
+    nowMs: Long = System.currentTimeMillis()
+): Boolean {
+    if (isExchangeMarketOpen(exchange, symbol, assetClass, nowMs)) return true
+    if (assetClass != AssetClass.STOCKS && assetClass != AssetClass.INDICES) return false
+    val (tzId, _) = resolveStockMarketSchedule(exchange, symbol)
+    if (tzId != "America/New_York") return false
+    val cal = Calendar.getInstance(TimeZone.getTimeZone(tzId)).apply { timeInMillis = nowMs }
+    val dow = cal.get(Calendar.DAY_OF_WEEK)
+    if (dow == Calendar.SATURDAY || dow == Calendar.SUNDAY) return false
+    val minOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    return minOfDay in (4 * 60) until (20 * 60)
+}
+
 fun computeCandleCountdown(
     lastBarTimestampSec: Long,
     timeframe: ChartTimeframe,
     nowMs: Long = System.currentTimeMillis(),
-    assetClass: AssetClass = AssetClass.STOCKS
+    assetClass: AssetClass = AssetClass.STOCKS,
+    exchange: String = "",
+    symbol: String = "",
+    sessionStartSec: Long = 0L,
+    sessionEndSec: Long = 0L
 ): CandleCountdownState {
     val bucketSec = candleDurationSeconds(timeframe).coerceAtLeast(60L)
+    if (!isExchangeMarketOpen(exchange, symbol, assetClass, nowMs, sessionStartSec, sessionEndSec)) {
+        return CandleCountdownState(
+            remainingSec = 0L,
+            bucketSec = bucketSec,
+            formattedTimer = "CLOSED",
+            isMarketClosed = true,
+            progressFraction = 1f
+        )
+    }
+
     val nowSec = nowMs / 1000L
     val anchorSec = if (lastBarTimestampSec > 0L) lastBarTimestampSec else (nowSec / bucketSec) * bucketSec
     val elapsedSinceOpen = (nowSec - anchorSec).coerceAtLeast(0L)
 
     val closedThresholdSec = when {
         assetClass == AssetClass.CRYPTO -> Long.MAX_VALUE
-        timeframe.isIntraday -> maxOf(bucketSec * 12L, 3_600L)
+        timeframe.isIntraday -> maxOf(bucketSec * 2L, 600L)
         timeframe == ChartTimeframe.Y5 || timeframe == ChartTimeframe.MAX -> maxOf(bucketSec + 172_800L, 172_800L)
         else -> bucketSec + 14_400L
     }
@@ -630,7 +753,16 @@ fun computeCandleCountdown(
         )
     }
 
-    val rem = if (elapsedSinceOpen < bucketSec) {
+    val isDailyBar = timeframe in setOf(
+        ChartTimeframe.M1,
+        ChartTimeframe.M3,
+        ChartTimeframe.M6,
+        ChartTimeframe.YTD,
+        ChartTimeframe.Y1
+    )
+    val rem = if (assetClass != AssetClass.CRYPTO && isDailyBar && sessionEndSec > nowSec) {
+        (sessionEndSec - nowSec).coerceAtLeast(1L)
+    } else if (elapsedSinceOpen < bucketSec) {
         bucketSec - elapsedSinceOpen
     } else {
         val mod = elapsedSinceOpen % bucketSec
@@ -697,7 +829,9 @@ data class TradingViewQuote(
     val sentimentLabel: String,
     val fetchedAtMs: Long = System.currentTimeMillis(),
     val assetClass: AssetClass = AssetClass.STOCKS,
-    val tvTicker: String = ""
+    val tvTicker: String = "",
+    val marketSessionStartSec: Long = 0L,
+    val marketSessionEndSec: Long = 0L
 )
 
 data class SymbolSearchResult(

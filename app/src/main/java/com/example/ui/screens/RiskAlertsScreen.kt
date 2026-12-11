@@ -81,6 +81,7 @@ import com.example.ui.components.AddRiskAlertDialog
 import com.example.ui.components.CompactPillTab
 import com.example.ui.components.ErrorCard
 import com.example.ui.components.LoadingCard
+import com.example.ui.components.TerminalPullToRefreshBox
 import com.example.ui.components.TerminalSectionHeader
 import com.example.ui.components.TerminalSegmentedTabBar
 import com.example.ui.theme.AiCyan
@@ -127,6 +128,7 @@ fun RiskAlertsScreen(
     val triggeredAlerts by viewModel.triggeredRiskAlerts.collectAsStateWithLifecycle()
     val rulesUi by viewModel.riskAlertsState.collectAsStateWithLifecycle()
     val riskProfile by viewModel.riskProfileState.collectAsStateWithLifecycle()
+    val isMarketsRefreshing by viewModel.isMarketsRefreshing.collectAsStateWithLifecycle()
 
     var showAddAlert by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(RiskWorkspaceTab.ALERTS) }
@@ -188,8 +190,16 @@ fun RiskAlertsScreen(
 
     val currentUser = Firebase.auth.currentUser
 
-    Box(
-        modifier = Modifier.fillMaxSize(),
+    TerminalPullToRefreshBox(
+        isRefreshing = isMarketsRefreshing || isCheckingNow,
+        onRefresh = {
+            AlertMonitorScheduler.runImmediateCheck(context, forceNotify = hasNotificationPermission)
+            viewModel.refreshMarketData(userTriggered = true)
+        },
+        indicatorColor = RiskAmber,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("risk_alerts_pull_to_refresh"),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(

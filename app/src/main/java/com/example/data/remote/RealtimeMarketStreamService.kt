@@ -7,6 +7,7 @@ import com.example.data.model.OhlcvBar
 import com.example.data.model.RealtimeTickUpdate
 import com.example.data.model.candleDurationSeconds
 import com.example.data.model.detectAssetClass
+import com.example.data.model.isExtendedHoursOrOpen
 import com.example.data.model.toCanonicalTvTicker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -724,11 +725,19 @@ class RealtimeMarketStreamService(private val client: OkHttpClient) {
                 }
             }
 
-            // Quote-only tick (e.g., TV qsd or fast quote micro-poll): align to bucket
+            // Quote-only tick (e.g., TV qsd or fast quote micro-poll): align to bucket only during active market hours when price/volume advances
             val tickSec = (tick.timestampMs / 1000L)
             val alignedBucket = (tickSec / bucketSec) * bucketSec
             val maxIntraSessionGap = maxOf(bucketSec * 8L, 1_800L)
-            if (timeframe.isIntraday && alignedBucket > lastBucket && (alignedBucket - lastBucket) <= maxIntraSessionGap) {
+            val tickAssetClass = detectAssetClass(tick.symbol, tick.exchange)
+            val marketActiveForQuoteRollover = isExtendedHoursOrOpen(tick.exchange, tick.symbol, tickAssetClass, tick.timestampMs)
+            val quoteMoved = abs(price - last.close) > 1e-12 || (tick.volume != null && tick.volume > last.volume)
+            if (timeframe.isIntraday &&
+                marketActiveForQuoteRollover &&
+                quoteMoved &&
+                alignedBucket > lastBucket &&
+                (alignedBucket - lastBucket) <= maxIntraSessionGap
+            ) {
                 val newBar = OhlcvBar(
                     timestampSec = alignedBucket,
                     open = last.close,
