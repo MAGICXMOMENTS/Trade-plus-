@@ -242,6 +242,7 @@ fun FullScreenTradingViewTerminal(
     var activeDrawingTool by remember { mutableStateOf(ChartDrawingTool.CURSOR_PAN) }
     var drawingHint by remember { mutableStateOf<String?>(null) }
     var activeDockTab by remember { mutableStateOf(ProDockTab.MAX_CHART) }
+    var showLandscapeDockBar by remember { mutableStateOf(false) }
 
     // Interactive Drawings per symbol+timeframe
     val drawingScopeKey = "${q.symbol}_${bundle.timeframe.name}"
@@ -327,10 +328,10 @@ fun FullScreenTradingViewTerminal(
                 .padding(horizontal = 8.dp, vertical = if (isCompactHeight) 2.dp else 4.dp),
             verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 3.dp else 5.dp)
         ) {
-                // 1. TradingView Top Bar (Symbol Switcher, Quote, Direction Pill, Scale/Style, Rotate, Alert, Close)
+                // 1. TradingView Top Bar (Symbol Switcher, Quote, Direction Pill, Panels, Rotate, Alert, Close)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
@@ -343,51 +344,106 @@ fun FullScreenTradingViewTerminal(
                             .clickable { showSymbolSwitcher = !showSymbolSwitcher }
                             .testTag("fullscreen_symbol_switcher")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                        if (isCompactHeight) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
                                         text = "${q.symbol} • ${q.exchange.ifBlank { "US" }}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
                                     )
                                     Icon(
                                         imageVector = Icons.Filled.ExpandMore,
                                         contentDescription = "Switch symbol",
                                         tint = AiCyan,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                                 Text(
-                                    text = "$currency${formatAssetNumber(q.price, q.exchange, q.symbol, withThousands = true)} (${String.format(Locale.US, "%+.2f%%", q.changePct)})  •  SL $currency${formatAssetNumber(tech.stopLossLevel, q.exchange, q.symbol)}",
+                                    text = "$currency${formatAssetNumber(q.price, q.exchange, q.symbol, withThousands = true)} (${String.format(Locale.US, "%+.2f%%", q.changePct)})",
                                     style = MonoNumericSmall,
                                     color = if (q.changePct >= 0.0) BullEmerald else BearCoral,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                Surface(
+                                    color = if (predictedUp) BullEmeraldDim else BearCoralDim,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (predictedUp) "UP ▲" else "DOWN ▼",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (predictedUp) BullEmerald else BearCoral,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
-                            Surface(
-                                color = if (predictedUp) BullEmeraldDim else BearCoralDim,
-                                shape = RoundedCornerShape(6.dp)
+                        } else {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = if (predictedUp) "UP ▲" else "DOWN ▼",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (predictedUp) BullEmerald else BearCoral,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${q.symbol} • ${q.exchange.ifBlank { "US" }}",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.ExpandMore,
+                                            contentDescription = "Switch symbol",
+                                            tint = AiCyan,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "$currency${formatAssetNumber(q.price, q.exchange, q.symbol, withThousands = true)} (${String.format(Locale.US, "%+.2f%%", q.changePct)})  •  SL $currency${formatAssetNumber(tech.stopLossLevel, q.exchange, q.symbol)}",
+                                        style = MonoNumericSmall,
+                                        color = if (q.changePct >= 0.0) BullEmerald else BearCoral,
+                                        maxLines = 1
+                                    )
+                                }
+                                Surface(
+                                    color = if (predictedUp) BullEmeraldDim else BearCoralDim,
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (predictedUp) "UP ▲" else "DOWN ▼",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (predictedUp) BullEmerald else BearCoral,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isCompactHeight) {
+                            ToolActionChip(
+                                label = if (activeDockTab == ProDockTab.MAX_CHART) "Panels" else activeDockTab.label,
+                                icon = Icons.Filled.Layers,
+                                selected = showLandscapeDockBar || activeDockTab != ProDockTab.MAX_CHART,
+                                accentColor = AiCyan,
+                                onClick = { showLandscapeDockBar = !showLandscapeDockBar },
+                                modifier = Modifier.testTag("fullscreen_landscape_panels_toggle")
+                            )
+                        }
                         IconButton(
                             onClick = { orientationOverride = !isLandscapeMode },
                             modifier = Modifier.size(48.dp).testTag("fullscreen_rotate_button")
@@ -453,96 +509,185 @@ fun FullScreenTradingViewTerminal(
                     }
                 }
 
-                // 2. Compact TradingView Timeframe + Candle Style + Scale Toolbar
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ChartTimeframe.entries.forEach { tf ->
-                        val selected = selectedTimeframe == tf
-                        Surface(
-                            color = if (selected) AiCyanDim else TerminalSurface,
-                            border = BorderStroke(1.dp, if (selected) AiCyan.copy(alpha = 0.7f) else TerminalBorder),
-                            shape = RoundedCornerShape(7.dp),
+                val hasActiveDrawing = activeDrawingTool != ChartDrawingTool.CURSOR_PAN ||
+                    horizontalDrawings.isNotEmpty() || trendDrawings.isNotEmpty() || showPositionBoxOnChart
+
+                if (isCompactHeight) {
+                    // Unified single-line Timeframes + Pro Chart Tools strip in compact landscape
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ChartTimeframe.entries.forEach { tf ->
+                            val selected = selectedTimeframe == tf
+                            Surface(
+                                color = if (selected) AiCyanDim else TerminalSurface,
+                                border = BorderStroke(1.dp, if (selected) AiCyan.copy(alpha = 0.7f) else TerminalBorder),
+                                shape = RoundedCornerShape(7.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable { onSelectTimeframe(tf) }
+                                    .testTag("fs_tf_${tf.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = tf.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) AiCyan else TextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                        Spacer(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
-                                .clickable { onSelectTimeframe(tf) }
-                                .testTag("fs_tf_${tf.name.lowercase()}")
-                        ) {
-                            Text(
-                                text = tf.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (selected) AiCyan else TextSecondary,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
+                                .padding(horizontal = 2.dp)
+                                .size(width = 1.dp, height = 18.dp)
+                                .background(TerminalBorder)
+                        )
+                        ToolActionChip(
+                            label = if (activeDrawingTool != ChartDrawingTool.CURSOR_PAN) activeDrawingTool.label else "Draw",
+                            icon = Icons.Filled.Timeline,
+                            selected = showDrawingToolsBar || hasActiveDrawing,
+                            accentColor = AiCyan,
+                            onClick = { showDrawingToolsBar = !showDrawingToolsBar },
+                            modifier = Modifier.testTag("fullscreen_draw_tools_toggle")
+                        )
+                        ToolActionChip(
+                            label = "fx",
+                            icon = Icons.Filled.Layers,
+                            selected = showIndicatorsDrawer,
+                            accentColor = RiskAmber,
+                            onClick = { showIndicatorsDrawer = !showIndicatorsDrawer },
+                            modifier = Modifier.testTag("fullscreen_indicators_toggle")
+                        )
+                        ToolActionChip(
+                            label = candleStyle.shortLabel,
+                            icon = Icons.AutoMirrored.Filled.ShowChart,
+                            selected = candleStyle != ChartCandleStyle.CANDLES,
+                            accentColor = RiskAmber,
+                            onClick = {
+                                val entries = ChartCandleStyle.entries
+                                candleStyle = entries[(entries.indexOf(candleStyle) + 1) % entries.size]
+                            },
+                            modifier = Modifier.testTag("fullscreen_style_toggle")
+                        )
+                        ToolActionChip(
+                            label = "LOG",
+                            icon = Icons.Filled.BarChart,
+                            selected = isLogScale,
+                            accentColor = AiCyan,
+                            onClick = { isLogScale = !isLogScale },
+                            modifier = Modifier.testTag("fullscreen_log_toggle")
+                        )
+                        ToolActionChip(
+                            label = "VOL",
+                            icon = Icons.Filled.BarChart,
+                            selected = showVolumeBars,
+                            accentColor = BullEmerald,
+                            onClick = { showVolumeBars = !showVolumeBars }
+                        )
+                        ToolActionChip(
+                            label = "OSC",
+                            icon = Icons.AutoMirrored.Filled.ShowChart,
+                            selected = showOscillatorPane,
+                            accentColor = VwapViolet,
+                            onClick = { showOscillatorPane = !showOscillatorPane },
+                            modifier = Modifier.testTag("fullscreen_osc_toggle")
+                        )
+                    }
+                } else {
+                    // 2. Compact TradingView Timeframe + Candle Style + Scale Toolbar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ChartTimeframe.entries.forEach { tf ->
+                            val selected = selectedTimeframe == tf
+                            Surface(
+                                color = if (selected) AiCyanDim else TerminalSurface,
+                                border = BorderStroke(1.dp, if (selected) AiCyan.copy(alpha = 0.7f) else TerminalBorder),
+                                shape = RoundedCornerShape(7.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .clickable { onSelectTimeframe(tf) }
+                                    .testTag("fs_tf_${tf.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = tf.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (selected) AiCyan else TextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
-                }
 
-                // 3. Clean Pro Chart Controls (Drawings Drawer, Indicators, Style, Log, Volume, Oscillator)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    val hasActiveDrawing = activeDrawingTool != ChartDrawingTool.CURSOR_PAN ||
-                        horizontalDrawings.isNotEmpty() || trendDrawings.isNotEmpty() || showPositionBoxOnChart
-                    ToolActionChip(
-                        label = if (activeDrawingTool != ChartDrawingTool.CURSOR_PAN) activeDrawingTool.label else "Draw Tools",
-                        icon = Icons.Filled.Timeline,
-                        selected = showDrawingToolsBar || hasActiveDrawing,
-                        accentColor = AiCyan,
-                        onClick = { showDrawingToolsBar = !showDrawingToolsBar },
-                        modifier = Modifier.testTag("fullscreen_draw_tools_toggle")
-                    )
-                    ToolActionChip(
-                        label = "fx Indicators",
-                        icon = Icons.Filled.Layers,
-                        selected = showIndicatorsDrawer,
-                        accentColor = RiskAmber,
-                        onClick = { showIndicatorsDrawer = !showIndicatorsDrawer },
-                        modifier = Modifier.testTag("fullscreen_indicators_toggle")
-                    )
-                    ToolActionChip(
-                        label = candleStyle.shortLabel,
-                        icon = Icons.AutoMirrored.Filled.ShowChart,
-                        selected = candleStyle != ChartCandleStyle.CANDLES,
-                        accentColor = RiskAmber,
-                        onClick = {
-                            val entries = ChartCandleStyle.entries
-                            candleStyle = entries[(entries.indexOf(candleStyle) + 1) % entries.size]
-                        },
-                        modifier = Modifier.testTag("fullscreen_style_toggle")
-                    )
-                    ToolActionChip(
-                        label = "LOG",
-                        icon = Icons.Filled.BarChart,
-                        selected = isLogScale,
-                        accentColor = AiCyan,
-                        onClick = { isLogScale = !isLogScale },
-                        modifier = Modifier.testTag("fullscreen_log_toggle")
-                    )
-                    ToolActionChip(
-                        label = "VOL",
-                        icon = Icons.Filled.BarChart,
-                        selected = showVolumeBars,
-                        accentColor = BullEmerald,
-                        onClick = { showVolumeBars = !showVolumeBars }
-                    )
-                    ToolActionChip(
-                        label = "OSC",
-                        icon = Icons.AutoMirrored.Filled.ShowChart,
-                        selected = showOscillatorPane,
-                        accentColor = VwapViolet,
-                        onClick = { showOscillatorPane = !showOscillatorPane },
-                        modifier = Modifier.testTag("fullscreen_osc_toggle")
-                    )
+                    // 3. Clean Pro Chart Controls (Drawings Drawer, Indicators, Style, Log, Volume, Oscillator)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ToolActionChip(
+                            label = if (activeDrawingTool != ChartDrawingTool.CURSOR_PAN) activeDrawingTool.label else "Draw Tools",
+                            icon = Icons.Filled.Timeline,
+                            selected = showDrawingToolsBar || hasActiveDrawing,
+                            accentColor = AiCyan,
+                            onClick = { showDrawingToolsBar = !showDrawingToolsBar },
+                            modifier = Modifier.testTag("fullscreen_draw_tools_toggle")
+                        )
+                        ToolActionChip(
+                            label = "fx Indicators",
+                            icon = Icons.Filled.Layers,
+                            selected = showIndicatorsDrawer,
+                            accentColor = RiskAmber,
+                            onClick = { showIndicatorsDrawer = !showIndicatorsDrawer },
+                            modifier = Modifier.testTag("fullscreen_indicators_toggle")
+                        )
+                        ToolActionChip(
+                            label = candleStyle.shortLabel,
+                            icon = Icons.AutoMirrored.Filled.ShowChart,
+                            selected = candleStyle != ChartCandleStyle.CANDLES,
+                            accentColor = RiskAmber,
+                            onClick = {
+                                val entries = ChartCandleStyle.entries
+                                candleStyle = entries[(entries.indexOf(candleStyle) + 1) % entries.size]
+                            },
+                            modifier = Modifier.testTag("fullscreen_style_toggle")
+                        )
+                        ToolActionChip(
+                            label = "LOG",
+                            icon = Icons.Filled.BarChart,
+                            selected = isLogScale,
+                            accentColor = AiCyan,
+                            onClick = { isLogScale = !isLogScale },
+                            modifier = Modifier.testTag("fullscreen_log_toggle")
+                        )
+                        ToolActionChip(
+                            label = "VOL",
+                            icon = Icons.Filled.BarChart,
+                            selected = showVolumeBars,
+                            accentColor = BullEmerald,
+                            onClick = { showVolumeBars = !showVolumeBars }
+                        )
+                        ToolActionChip(
+                            label = "OSC",
+                            icon = Icons.AutoMirrored.Filled.ShowChart,
+                            selected = showOscillatorPane,
+                            accentColor = VwapViolet,
+                            onClick = { showOscillatorPane = !showOscillatorPane },
+                            modifier = Modifier.testTag("fullscreen_osc_toggle")
+                        )
+                    }
                 }
 
                 // Expandable Drawing & R:R Tool Rail
@@ -790,11 +935,11 @@ fun FullScreenTradingViewTerminal(
                         .fillMaxWidth()
                 ) {
                     val isWideSideBySide = maxWidth >= 680.dp
-                    val oscHeightWide = if (maxHeight < 250.dp) 56.dp else 76.dp
-                    val minSplitChartHeightWide = if (showOscillatorPane) oscHeightWide + 150.dp else 150.dp
+                    val oscHeightWide = if (isCompactHeight || maxHeight < 250.dp) 52.dp else 76.dp
+                    val minSplitChartHeightWide = if (showOscillatorPane) oscHeightWide + 130.dp else 130.dp
                     val canStretchWide = maxHeight >= minSplitChartHeightWide
-                    val oscHeightPortrait = if (maxHeight < 260.dp) 58.dp else 82.dp
-                    val minSplitChartHeightPortrait = if (showOscillatorPane) oscHeightPortrait + 155.dp else 155.dp
+                    val oscHeightPortrait = if (maxHeight < 260.dp) 56.dp else 82.dp
+                    val minSplitChartHeightPortrait = if (showOscillatorPane) oscHeightPortrait + 150.dp else 150.dp
                     val canStretchPortrait = maxHeight >= minSplitChartHeightPortrait
 
                     if (isWideSideBySide) {
@@ -881,6 +1026,7 @@ fun FullScreenTradingViewTerminal(
                                     onDrawingHintChange = { drawingHint = it },
                                     compactTerminalMode = true,
                                     fillAvailableHeight = canStretchWide,
+                                    showLevelStrip = !isCompactHeight,
                                     marketSessionStartSec = q.marketSessionStartSec,
                                     marketSessionEndSec = q.marketSessionEndSec,
                                     modifier = if (canStretchWide) {
@@ -1170,29 +1316,36 @@ fun FullScreenTradingViewTerminal(
                     }
                 }
 
-                // 5. Sleek TradingView Pro Bottom Dock Selector
-                Surface(
-                    color = TerminalSurface,
-                    border = BorderStroke(1.dp, TerminalBorder),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                // 5. Sleek TradingView Pro Bottom Dock Selector (auto-collapsed in compact landscape unless toggled)
+                AnimatedVisibility(visible = !isCompactHeight || showLandscapeDockBar) {
+                    Surface(
+                        color = TerminalSurface,
+                        border = BorderStroke(1.dp, TerminalBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        ProDockTab.entries.forEach { tab ->
-                            val selected = activeDockTab == tab
-                            CompactPillTab(
-                                label = tab.label,
-                                selected = selected,
-                                onClick = { activeDockTab = tab },
-                                modifier = Modifier.testTag("dock_tab_${tab.name.lowercase()}")
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProDockTab.entries.forEach { tab ->
+                                val selected = activeDockTab == tab
+                                CompactPillTab(
+                                    label = tab.label,
+                                    selected = selected,
+                                    onClick = {
+                                        activeDockTab = tab
+                                        if (isCompactHeight && tab == ProDockTab.MAX_CHART) {
+                                            showLandscapeDockBar = false
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("dock_tab_${tab.name.lowercase()}")
+                                )
+                            }
                         }
                     }
                 }
